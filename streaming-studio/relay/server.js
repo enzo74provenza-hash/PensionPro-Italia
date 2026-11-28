@@ -10,6 +10,7 @@
 //   TLS_KEY      percorso della chiave privata (PEM)
 //   FFMPEG       percorso di ffmpeg (predefinito: "ffmpeg" nel PATH)
 //   ALLOW_FILE_TARGET=1  consente target file:// (solo per test locali)
+//   RESTREAM_CLIENT_ID / RESTREAM_CLIENT_SECRET  (o file restream.json) per «Collega account Restream»
 
 import http from 'node:http';
 import https from 'node:https';
@@ -18,6 +19,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { createRestreamHandler } from './restream.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, '..');
@@ -47,9 +49,16 @@ function serveStatic(req, res) {
   });
 }
 
+const restream = createRestreamHandler({ dir: here, relayToken: TOKEN });
+
+async function handleHttp(req, res) {
+  if (await restream(req, res)) return;
+  serveStatic(req, res);
+}
+
 const server = tls
-  ? https.createServer({ cert: fs.readFileSync(process.env.TLS_CERT), key: fs.readFileSync(process.env.TLS_KEY) }, serveStatic)
-  : http.createServer(serveStatic);
+  ? https.createServer({ cert: fs.readFileSync(process.env.TLS_CERT), key: fs.readFileSync(process.env.TLS_KEY) }, handleHttp)
+  : http.createServer(handleHttp);
 
 const wss = new WebSocketServer({ server, path: '/relay', maxPayload: 16 * 1024 * 1024 });
 
@@ -132,6 +141,7 @@ wss.on('connection', (ws, req) => {
 server.listen(PORT, () => {
   const proto = tls ? 'https' : 'http';
   console.log(`Studio Live relay su ${proto}://0.0.0.0:${PORT}  (app: /, relay: ${tls ? 'wss' : 'ws'}://…:${PORT}/relay)`);
+  if (fs.existsSync(path.join(here, 'restream.json')) || process.env.RESTREAM_CLIENT_ID) console.log('Collegamento account Restream: configurato');
   if (!TOKEN) console.warn('ATTENZIONE: RELAY_TOKEN non impostato, chiunque raggiunga il server può usarlo.');
   if (!tls) console.warn('Senza HTTPS il tablet non darà accesso a fotocamera/microfono: usa TLS_CERT/TLS_KEY o un tunnel HTTPS.');
 });

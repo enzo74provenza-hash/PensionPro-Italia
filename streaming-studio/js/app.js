@@ -11,6 +11,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const STORAGE_KEY = 'studioLive.v1';
 
 const RTMP_PRESETS = {
+  restream: 'rtmp://live.restream.io/live',
   youtube: 'rtmp://a.rtmp.youtube.com/live2',
   twitch: 'rtmp://live.twitch.tv/app',
   facebook: 'rtmps://live-api-s.facebook.com:443/rtmp',
@@ -858,6 +859,7 @@ function bindUI() {
   form.querySelectorAll('.tab').forEach(t => (t.onclick = () => switchTab(t.dataset.tab)));
   form.streamMode.onchange = showMode;
   form.rtmpPreset.onchange = () => { const u = RTMP_PRESETS[form.rtmpPreset.value]; if (u) form.rtmpUrl.value = u; };
+  $('#btnRestream').onclick = connectRestream;
   form.whipPreset.onchange = () => { const u = WHIP_PRESETS[form.whipPreset.value]; if (u) form.whipUrl.value = u; };
   settingsDlg.addEventListener('close', () => { if (settingsDlg.returnValue === 'save') applySettings(); });
 
@@ -885,7 +887,154 @@ function bindUI() {
   audio.onchange = () => renderMixer();
 }
 
+// ---------------------------------------------------------------- Restream (OAuth tramite relay)
+
+const RESTREAM_PENDING = 'studioLive.restreamPending';
+
+function relayHttpBase(relayUrl) {
+  const u = new URL(relayUrl);
+  u.protocol = u.protocol === 'ws:' ? 'http:' : 'https:';
+  u.pathname = u.pathname.replace(/\/relay\/?$/, '') || '/';
+  u.search = ''; u.hash = '';
+  return u.toString().replace(/\/$/, '');
+}
+
+const appRedirectUri = () => location.origin + location.pathname;
+
+function setRestreamStatus(text, kind = '') {
+  const el = document.getElementById('restreamStatus');
+  if (el) { el.textContent = text; el.style.color = kind === 'error' ? '#ff9a9d' : kind === 'ok' ? '#7ee2a8' : ''; }
+}
+
+async function connectRestream() {
+  // La finestra va aperta subito (durante il tocco), altrimenti il browser la blocca.
+  const popup = window.open('', '_blank');
+  const fail = msg => { popup?.close(); setRestreamStatus(msg, 'error'); toast(msg, 'error'); };
+  const relayUrl = form.relayUrl.value.trim();
+  const token = form.relayToken.value.trim();
+  if (!relayUrl) return fail('Inserisci prima l\'URL del relay (o scansiona il QR del relay).');
+  let base;
+  try { base = relayHttpBase(relayUrl); } catch { return fail('URL del relay non valido.'); }
+  setRestreamStatus('Contatto il relay…');
+  try {
+    const cfg = await (await fetch(`${base}/restream/config`)).json();
+    if (!cfg.enabled) return fail('Il relay non è configurato per Restream: vedi il README (Client ID e Client Secret).');
+    const sres = await fetch(`${base}/restream/session`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const sbody = await sres.json();
+    if (!sres.ok) return fail(sbody.error || 'Il relay ha rifiutato la richiesta.');
+    const state = btoa(JSON.stringify({ s: sbody.session, r: base })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const auth = new URL(cfg.authorizeUrl);
+    auth.searchParams.set('response_type', 'code');
+    auth.searchParams.set('client_id', cfg.clientId);
+    auth.searchParams.set('redirect_uri', appRedirectUri());
+    auth.searchParams.set('state', state);
+    const pending = { session: sbody.session, base, token, started: Date.now() };
+    try { sessionStorage.setItem(RESTREAM_PENDING, JSON.stringify(pending)); } catch { /* ignora */ }
+    if (popup) {
+      popup.location.href = auth.toString();
+      setRestreamStatus('Completa l\'accesso nella finestra di Restream…');
+      pollRestream(pending);
+    } else {
+      location.href = auth.toString(); // finestra bloccata: si prosegue nella stessa scheda
+    }
+  } catch (err) {
+    fail('Impossibile contattare il relay: è acceso e raggiungibile?');
+  }
+}
+
+async function pollRestream(pending) {
+  const deadline = pending.started + 10 * 60 * 1000;
+  const headers = pending.token ? { Authorization: `Bearer ${pending.token}` } : {};
+  while (Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 2000));
+    let body;
+    try {
+      const res = await fetch(`${pending.base}/restream/result?session=${encodeURIComponent(pending.session)}`, { headers });
+      body = await res.json();
+      if (res.status === 404 || res.status === 401) { body = { error: body.error || 'Sessione scaduta' }; }
+    } catch { continue; }
+    if (body.pending) continue;
+    try { sessionStorage.removeItem(RESTREAM_PENDING); } catch { /* ignora */ }
+    if (body.error) { setRestreamStatus('Restream: ' + body.error, 'error'); toast('Restream: ' + body.error, 'error'); return; }
+    Object.assign(state.settings, { streamMode: 'relay', rtmpPreset: 'restream', rtmpUrl: body.rtmpUrl, streamKey: body.streamKey });
+    save();
+    updateOutputInfo();
+    if (settingsDlg.open) {
+      form.streamMode.value = 'relay'; showMode();
+      form.rtmpPreset.value = 'restream';
+      form.rtmpUrl.value = body.rtmpUrl;
+      form.streamKey.value = body.streamKey;
+    }
+    const who = body.username ? ` (${body.username})` : '';
+    setRestreamStatus(`Account Restream collegato${who}. Chiave inserita.`, 'ok');
+    toast(`Account Restream collegato${who}: sei pronto per andare in diretta.`, 'ok');
+    return;
+  }
+  setRestreamStatus('Tempo scaduto: riprova.', 'error');
+}
+
+// Pagina di ritorno da Restream (?code=…&state=…): inoltra il codice al relay.
+// Restituisce true se la pagina è il ritorno OAuth (in quel caso lo studio non parte).
+function handleRestreamCallback() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('state') || !(q.has('code') || q.has('error'))) return false;
+  let st;
+  try { st = JSON.parse(atob(q.get('state').replace(/-/g, '+').replace(/_/g, '/'))); } catch { return false; }
+  if (!st?.s || !/^https?:\/\//.test(st.r || '')) return false;
+
+  document.querySelector('.layout')?.remove();
+  document.querySelector('.topbar')?.remove();
+  const box = el('div', { class: 'oauth-page' }, el('h2', {}, 'Restream'), el('p', {}, 'Collegamento in corso…'));
+  document.body.prepend(box);
+  const msg = (text, done) => {
+    box.replaceChildren(el('h2', {}, 'Restream'), el('p', {}, text));
+    if (done) box.append(el('button', { class: 'small-btn primary', onclick: () => { window.close(); location.replace(appRedirectUri()); } }, 'Torna a Studio Live'));
+  };
+  history.replaceState(null, '', location.pathname);
+
+  let samePage = null;
+  try { samePage = JSON.parse(sessionStorage.getItem(RESTREAM_PENDING) || 'null'); } catch { /* ignora */ }
+  if (q.has('error')) { msg('Accesso annullato o negato su Restream.', true); return true; }
+
+  fetch(`${st.r}/restream/callback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: q.get('code'), session: st.s, redirectUri: appRedirectUri() }),
+  })
+    .then(async res => {
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `errore ${res.status}`);
+      if (samePage?.session === st.s) { location.replace(appRedirectUri()); return; } // stessa scheda: riapre lo studio
+      msg(`Account collegato${body.username ? ' (' + body.username + ')' : ''}. Puoi chiudere questa finestra e tornare a Studio Live.`, true);
+      setTimeout(() => window.close(), 1500);
+    })
+    .catch(err => msg('Collegamento non riuscito: ' + err.message, true));
+  return true;
+}
+
+function resumeRestreamPending() {
+  let pending = null;
+  try { pending = JSON.parse(sessionStorage.getItem(RESTREAM_PENDING) || 'null'); } catch { /* ignora */ }
+  if (pending && Date.now() - pending.started < 10 * 60 * 1000) pollRestream(pending);
+}
+
+// Configurazione da link/QR (generato dallo script del relay):
+// #relay=wss://…/relay&token=…  — nel frammento "#" così non arriva a nessun server.
+function applyLinkConfig() {
+  if (!location.hash.includes('relay=')) return;
+  const p = new URLSearchParams(location.hash.slice(1));
+  const relay = p.get('relay');
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!/^wss?:\/\//.test(relay || '')) return;
+  Object.assign(state.settings, { streamMode: 'relay', relayUrl: relay });
+  if (p.get('token')) state.settings.relayToken = p.get('token');
+  save();
+  setTimeout(() => toast('Relay configurato dal codice QR. Inserisci la chiave YouTube in ⚙ Impostazioni se non l\'hai già fatto.', 'ok'), 300);
+}
+
 function init() {
+  if (handleRestreamCallback()) return;
+  applyLinkConfig();
   const [W, H] = dims();
   compositor.setSize(W, H);
   compositor.fps = Number(state.settings.fps);
@@ -917,6 +1066,7 @@ function init() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+  resumeRestreamPending();
   // Accesso per i test automatici/debug.
   window.studio = { state, runtimes, audio, compositor, recorder, addSource, setActiveScene, startStream, stopStream, toggleRecord, startMic };
 }
