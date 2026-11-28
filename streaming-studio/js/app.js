@@ -885,7 +885,22 @@ function bindUI() {
   audio.onchange = () => renderMixer();
 }
 
+// Configurazione da link/QR (generato dallo script del relay):
+// #relay=wss://…/relay&token=…  — nel frammento "#" così non arriva a nessun server.
+function applyLinkConfig() {
+  if (!location.hash.includes('relay=')) return;
+  const p = new URLSearchParams(location.hash.slice(1));
+  const relay = p.get('relay');
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!/^wss?:\/\//.test(relay || '')) return;
+  Object.assign(state.settings, { streamMode: 'relay', relayUrl: relay });
+  if (p.get('token')) state.settings.relayToken = p.get('token');
+  save();
+  setTimeout(() => toast('Relay configurato dal codice QR. Inserisci la chiave YouTube in ⚙ Impostazioni se non l\'hai già fatto.', 'ok'), 300);
+}
+
 function init() {
+  applyLinkConfig();
   const [W, H] = dims();
   compositor.setSize(W, H);
   compositor.fps = Number(state.settings.fps);

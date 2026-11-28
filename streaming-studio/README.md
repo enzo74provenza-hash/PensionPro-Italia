@@ -50,7 +50,25 @@ Inserisci l'URL WHIP e il token forniti dal servizio. Funziona con:
 - un server **MediaMTX** tuo, che può anche rilanciare in RTMP verso YouTube
 - **OBS Studio 30+** su un PC, come sorgente WHIP
 
-### Relay RTMP (YouTube, Twitch, Facebook…)
+### Relay su Windows con un doppio clic (consigliato)
+
+1. Scarica il progetto: https://github.com/enzo74provenza-hash/PensionPro-Italia/archive/refs/heads/main.zip
+   ed estrai lo ZIP (tasto destro → *Estrai tutto*).
+2. Apri la cartella `streaming-studio\relay` e fai doppio clic su **`Avvia relay Studio Live.bat`**.
+   - Se Windows mostra «Windows ha protetto il PC», scegli *Ulteriori informazioni → Esegui comunque*.
+   - La prima volta installa da solo Node.js, ffmpeg e cloudflared (con winget) e può chiedere conferma.
+     Se dice che serve riaprire, chiudi la finestra e fai di nuovo doppio clic.
+3. Quando compare **TUTTO PRONTO**, inquadra il codice QR con la fotocamera del tablet e apri il link:
+   l'app imposta da sola modalità relay, indirizzo e token.
+4. Nell'app: ⚙ Impostazioni → Diretta → Servizio **YouTube**, incolla la chiave stream e salva.
+5. Tocca **Avvia diretta**. Lascia aperte le finestre del relay finché sei in diretta;
+   premi INVIO nella finestra principale per fermare tutto.
+
+L'indirizzo del tunnel cambia a ogni avvio: ogni volta riscansiona il QR (la chiave YouTube resta salvata).
+Su iPad il QR si apre in Safari: se usi l'app dalla schermata Home, che ha impostazioni separate,
+inserisci URL e token a mano copiandoli dalla finestra del relay.
+
+### Relay RTMP manuale (YouTube, Twitch, Facebook…)
 
 Sul PC o server serve Node.js 18+ e ffmpeg:
 
@@ -92,7 +110,11 @@ streaming-studio/
 │   ├── audio.js       mixer Web Audio e vu-meter
 │   ├── output.js      registrazione, WHIP, relay, blocco schermo
 │   └── media.js       accesso a fotocamere e file
-└── relay/server.js    relay WebSocket → RTMP (Node + ffmpeg)
+└── relay/
+    ├── server.js                    relay WebSocket → RTMP (Node + ffmpeg)
+    ├── Avvia relay Studio Live.bat  avvio con doppio clic su Windows
+    ├── avvia-relay.ps1              installa, avvia relay + tunnel, mostra il QR
+    └── qr.js                        stampa il codice QR di configurazione
 ```
 
 Per provarlo in locale su un computer: `cd relay && npm install && npm start`, poi apri
