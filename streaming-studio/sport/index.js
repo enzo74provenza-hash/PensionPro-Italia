@@ -214,7 +214,7 @@ export function initSport(ctx) {
   // ------------------------------------------------------------ pannello in regia
 
   const status = el('div', { class: 'muted small' });
-  const card = el('section', { class: 'card sport-card' });
+  const card = el('section', { class: 'card sport-card', 'data-panel': 'replay', 'data-title': 'Replay e highlights' });
   document.querySelector('.panel.right')?.insertBefore(card, document.querySelector('.panel.right .card.grow'));
 
   function renderCard() {

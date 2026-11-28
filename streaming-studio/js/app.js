@@ -9,6 +9,7 @@ import { initSport } from '../sport/index.js';
 import { initRemote } from '../remote/host.js';
 import { diagnoseRelay } from '../remote/relaycheck.js';
 import { measureUpload, chooseProfile, lowerProfile, PROFILES, fmtMbps } from './network.js';
+import { initLayout } from './layout.js';
 import { looksLikeImage } from '../remote/external.js';
 import { registerBuiltinOverlays, pickSiteImages } from '../overlays/builtin.js';
 
@@ -900,16 +901,16 @@ function toast(msg, kind = '', action) {
   setTimeout(() => t.remove(), action ? 12000 : kind === 'error' ? 7000 : 3500);
 }
 
+// Il video occupa tutto lo spazio libero dell'area centrale, mantenendo le proporzioni.
 function layoutPreview() {
   const wrap = $('#previewWrap');
-  const stage = wrap.parentElement;
+  const area = $('#previewArea');
   const [W, H] = dims();
   const ratio = W / H;
-  const narrow = window.matchMedia('(max-width: 900px)').matches;
-  const reserved = $('.transition-bar').offsetHeight + 150 + 20;
-  const availH = narrow ? window.innerHeight * 0.55 : stage.clientHeight - reserved;
-  const availW = stage.clientWidth;
-  let w = Math.min(availW, Math.max(160, availH) * ratio);
+  const narrow = window.matchMedia('(max-width: 900px)').matches && !document.body.classList.contains('focus');
+  const availW = area.clientWidth;
+  const availH = narrow ? window.innerHeight * 0.6 : area.clientHeight;
+  const w = Math.max(160, Math.min(availW, availH * ratio));
   wrap.style.width = Math.floor(w) + 'px';
   wrap.style.height = Math.floor(w / ratio) + 'px';
 }
@@ -1027,7 +1028,7 @@ function bindUI() {
   }, { once: true });
 
   window.addEventListener('resize', layoutPreview);
-  new ResizeObserver(layoutPreview).observe($('.stage'));
+  new ResizeObserver(layoutPreview).observe($('#previewArea'));
   window.addEventListener('beforeunload', e => { if (liveState !== 'off' || recorder.active) { e.preventDefault(); e.returnValue = ''; } });
   audio.onchange = () => renderMixer();
 }
@@ -1232,6 +1233,21 @@ function init() {
     getSelectedId: () => selectedId,
     getSport: () => sport,
     getStatus: () => ({ live: liveState, rec: recorder.active }),
+  });
+  // Disposizione dei pannelli (dopo i moduli che aggiungono pannelli propri).
+  initLayout({
+    onChange: layoutPreview,
+    focus: {
+      scenes: () => state.scenes,
+      activeScene: () => state.activeSceneId,
+      setScene: setActiveScene,
+      isLive: () => liveState !== 'off',
+      isRec: () => recorder.active,
+      toggleLive: () => (liveState === 'off' ? startStream() : stopStream()),
+      toggleRec: () => toggleRecord(),
+      replay: () => sport?.replayButton(),
+      highlight: () => sport?.addHighlight('Azione segnata dalla modalità focus'),
+    },
   });
   const [W, H] = dims();
   compositor.setSize(W, H);
