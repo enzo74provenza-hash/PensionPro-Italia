@@ -84,10 +84,14 @@ if (!SLOT) {
   $('#camHint').textContent = `Il video andrà nella sorgente «${SLOT_NAME}». Tieni questa pagina aperta e lo schermo acceso.`;
 }
 
+let lensId = ''; // obiettivo scelto (deviceId); vuoto = predefinito del lato scelto
+
 async function getCamera() {
   const [w, h] = $('#selRes').value.split('x').map(Number);
+  const video = { width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30 } };
+  if (lensId) video.deviceId = { exact: lensId }; else video.facingMode = facing;
   return navigator.mediaDevices.getUserMedia({
-    video: { facingMode: facing, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30 } },
+    video,
     audio: $('#chkMic').checked ? { echoCancellation: false, noiseSuppression: true } : false,
   });
 }
@@ -104,6 +108,8 @@ async function startCam() {
     return;
   }
   $('#preview').srcObject = camStream;
+  setupZoom();
+  refreshLenses();
   $('#btnCam').textContent = '■ Ferma telecamera';
   $('#btnCam').classList.add('danger');
   $('#btnCam').disabled = false;
@@ -122,7 +128,7 @@ async function connectCall() {
   const pc = call.peerConnection;
   pc?.addEventListener('connectionstatechange', () => {
     if (thisCall !== call) return;
-    if (pc.connectionState === 'connected') { camMsg(''); setConn('in onda sul tablet', 'ok'); tuneBitrate(pc); }
+    if (pc.connectionState === 'connected') { camMsg(''); setConn('in onda sul tablet', 'ok'); tuneBitrate(pc); openCamControl(peer); }
     if (pc.connectionState === 'failed') retry();
   });
   call.on('close', () => { if (thisCall === call) retry(); });
@@ -159,6 +165,9 @@ function stopCam() {
   camStream?.getTracks().forEach(t => t.stop());
   camStream = null;
   $('#preview').srcObject = null;
+  try { camCtl?.close(); } catch { /* ignora */ }
+  camCtl = null;
+  $('#zoomBox').classList.add('hidden');
   wakeLock?.release().catch(() => {});
   $('#btnCam').textContent = '▶ Avvia telecamera';
   $('#btnCam').classList.remove('danger');
@@ -172,6 +181,7 @@ async function replaceTracks() {
   const old = camStream;
   try { camStream = await getCamera(); } catch { return; }
   $('#preview').srcObject = camStream;
+  setupZoom();
   const pc = call?.peerConnection;
   if (pc) {
     for (const s of pc.getSenders()) {
@@ -186,12 +196,119 @@ async function replaceTracks() {
 }
 
 $('#btnCam').onclick = () => (wantCam ? stopCam() : startCam());
-$('#btnFlip').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; $('#preview').style.transform = facing === 'user' ? 'scaleX(-1)' : ''; replaceTracks(); };
+$('#btnFlip').onclick = () => { lensId = ''; facing = facing === 'environment' ? 'user' : 'environment'; $('#preview').style.transform = facing === 'user' ? 'scaleX(-1)' : ''; replaceTracks(); };
 $('#selRes').onchange = replaceTracks;
+$('#selLens').onchange = () => { lensId = $('#selLens').value; replaceTracks(); };
 $('#chkMic').onchange = replaceTracks;
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible' && wantCam) { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* ignora */ } }
 });
+
+// ---------------------------------------------------------------- zoom e obiettivi
+
+let zoomCaps = null;
+let zoomValue = 1;
+let camCtl = null; // canale dati con il tablet (comandi di zoom dalla regia)
+
+const fmtZoom = v => `${Math.round(v * 10) / 10}×`.replace('.', ',');
+
+function videoTrack() { return camStream?.getVideoTracks()[0] || null; }
+
+function setupZoom() {
+  const track = videoTrack();
+  const caps = track?.getCapabilities?.() || {};
+  zoomCaps = caps.zoom && caps.zoom.max > caps.zoom.min ? caps.zoom : null;
+  const box = $('#zoomBox');
+  if (!zoomCaps) {
+    box.classList.add('hidden');
+    const nz = $('#noZoom');
+    nz.textContent = 'Questo cellulare non permette lo zoom dal browser. Per inquadrare tutto il campo prova a scegliere un altro «Obiettivo»; per avvicinare usa lo zoom digitale dalle proprietà della sorgente sul tablet.';
+    nz.classList.remove('hidden');
+    sendCaps();
+    return;
+  }
+  $('#noZoom').classList.add('hidden');
+  box.classList.remove('hidden');
+  zoomValue = track.getSettings().zoom || Math.max(1, zoomCaps.min);
+  const r = $('#zoomRange');
+  r.min = zoomCaps.min; r.max = zoomCaps.max; r.step = zoomCaps.step || 0.1; r.value = zoomValue;
+  const quick = [];
+  if (zoomCaps.min <= 0.7) quick.push([zoomCaps.min, `${fmtZoom(zoomCaps.min)} Grandangolo`]);
+  quick.push([Math.max(1, zoomCaps.min), '1×']);
+  for (const z of [2, 4]) if (zoomCaps.max >= z) quick.push([z, `${z}×`]);
+  $('#zoomQuick').replaceChildren(...quick.map(([v, l]) => el('button', { onclick: () => applyZoom(v) }, l)));
+  updateZoomInfo();
+  sendCaps();
+}
+
+function updateZoomInfo() {
+  $('#zoomInfo').textContent = `Zoom ${fmtZoom(zoomValue)}${zoomCaps && zoomCaps.min < 1 ? ` · minimo ${fmtZoom(zoomCaps.min)} (grandangolo)` : ''} — pizzica l'anteprima con due dita.`;
+  $('#zoomRange').value = zoomValue;
+}
+
+let zoomPending = null;
+function applyZoom(v) {
+  if (!zoomCaps) return;
+  zoomValue = Math.min(zoomCaps.max, Math.max(zoomCaps.min, Number(v)));
+  updateZoomInfo();
+  if (zoomPending) return; // massimo un cambio per fotogramma
+  zoomPending = requestAnimationFrame(async () => {
+    zoomPending = null;
+    try { await videoTrack()?.applyConstraints({ advanced: [{ zoom: zoomValue }] }); } catch { /* non supportato */ }
+    sendCaps();
+  });
+}
+
+$('#zoomRange').oninput = e => applyZoom(e.target.value);
+
+// Pizzico a due dita sull'anteprima.
+let pinch = null;
+const wrap = document.querySelector('.video-wrap');
+const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+wrap.addEventListener('touchstart', e => { if (e.touches.length === 2 && zoomCaps) pinch = { d: dist(e.touches), z: zoomValue }; }, { passive: true });
+wrap.addEventListener('touchmove', e => {
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  applyZoom(pinch.z * dist(e.touches) / pinch.d);
+}, { passive: false });
+wrap.addEventListener('touchend', () => { pinch = null; });
+
+async function refreshLenses() {
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    const box = $('#lensBox');
+    if (devs.length < 2) { box.classList.add('hidden'); return; }
+    const current = videoTrack()?.getSettings().deviceId;
+    const name = (d, i) => {
+      const l = d.label || `Fotocamera ${i + 1}`;
+      const back = /back|rear|environment|posterior/i.test(l), front = /front|user|anterior/i.test(l);
+      const wide = /ultra|wide|0[.,]5/i.test(l);
+      return `${back ? 'Posteriore' : front ? 'Anteriore' : 'Fotocamera'} ${i + 1}${wide ? ' (grandangolo)' : ''} — ${l}`;
+    };
+    $('#selLens').replaceChildren(...devs.map((d, i) => el('option', { value: d.deviceId, selected: d.deviceId === current }, name(d, i))));
+    box.classList.remove('hidden');
+  } catch { /* elenco non disponibile */ }
+}
+
+function sendCaps() {
+  if (camCtl?.open) camCtl.send({ t: 'camcaps', zoom: zoomCaps ? { min: zoomCaps.min, max: zoomCaps.max, value: zoomValue } : null });
+}
+
+// Canale dati con il tablet: la regia può comandare lo zoom dalle proprietà della sorgente.
+function openCamControl(peer) {
+  if (camCtl?.open) return;
+  const c = peer.connect(HOST, { metadata: { key: KEY, slot: SLOT, role: 'cam' }, reliable: true });
+  camCtl = c;
+  c.on('open', sendCaps);
+  c.on('data', msg => {
+    if (!msg || !zoomCaps) { if (msg?.t) sendCaps(); return; }
+    if (msg.t === 'zoom') applyZoom(msg.value);
+    if (msg.t === 'zoomStep') applyZoom(zoomValue * (msg.dir > 0 ? 1.25 : 0.8));
+    if (msg.t === 'wide') applyZoom(zoomCaps.min);
+    if (msg.t === 'reset') applyZoom(Math.max(1, zoomCaps.min));
+  });
+  c.on('close', () => { if (camCtl === c) camCtl = null; });
+}
 
 // ---------------------------------------------------------------- telecomando
 

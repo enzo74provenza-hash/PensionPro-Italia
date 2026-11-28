@@ -152,9 +152,16 @@ export function initRemote(ctx) {
     label: 'Telecamera cellulare', icon: '📱', desc: 'Un cellulare come telecamera senza fili',
     keepAspect: true,
     available: () => typeof RTCPeerConnection !== 'undefined',
-    defaults: () => ({ fit: 'cover', mirror: false }),
+    defaults: () => ({ fit: 'cover', mirror: false, dzoom: 1, panX: 0, panY: 0 }),
     fields: [
       { type: 'button', label: '📱 Collega il cellulare (QR)', action: item => showCameraQr(item) },
+      { type: 'button', label: '🔍＋ Avvicina (zoom del cellulare)', action: item => sendCam(item, { t: 'zoomStep', dir: 1 }) },
+      { type: 'button', label: '🔍－ Allontana', action: item => sendCam(item, { t: 'zoomStep', dir: -1 }) },
+      { type: 'button', label: '↔ Grandangolo: tutto il campo', action: item => sendCam(item, { t: 'wide' }) },
+      { type: 'button', label: '1× Zoom normale', action: item => sendCam(item, { t: 'reset' }) },
+      { key: 'dzoom', label: 'Zoom digitale (per cellulari senza zoom)', type: 'range', min: 1, max: 4, step: 0.05 },
+      { key: 'panX', label: 'Sposta inquadratura ← →', type: 'range', min: -1, max: 1, step: 0.02 },
+      { key: 'panY', label: 'Sposta inquadratura ↑ ↓', type: 'range', min: -1, max: 1, step: 0.02 },
       { key: 'fit', label: 'Adattamento', type: 'select', options: [['cover', 'Riempi (ritaglia)'], ['contain', 'Adatta (bande)'], ['stretch', 'Estendi']] },
       { key: 'mirror', label: 'Specchia immagine', type: 'checkbox' },
     ],
@@ -181,6 +188,14 @@ export function initRemote(ctx) {
       } else if (fit === 'contain') {
         const k = Math.min(w / sw, h / sh); dw = sw * k; dh = sh * k; dx = x + (w - dw) / 2; dy = y + (h - dh) / 2;
       }
+      // Zoom digitale con spostamento dell'inquadratura.
+      const dz = Math.max(1, Number(item.settings.dzoom) || 1);
+      if (dz > 1) {
+        const nw = cw / dz, nh = ch / dz;
+        sx += (cw - nw) / 2 * (1 + (Number(item.settings.panX) || 0));
+        sy += (ch - nh) / 2 * (1 + (Number(item.settings.panY) || 0));
+        cw = nw; ch = nh;
+      }
       if (item.settings.mirror) {
         g.save(); g.translate(dx + dw, dy); g.scale(-1, 1); g.drawImage(el, sx, sy, cw, ch, 0, 0, dw, dh); g.restore();
       } else g.drawImage(el, sx, sy, cw, ch, dx, dy, dw, dh);
@@ -189,8 +204,30 @@ export function initRemote(ctx) {
 
   // ------------------------------------------------------------ telecomando
 
+  const camCtls = new Map(); // slot -> { conn, caps } canale dati con il cellulare-telecamera
+
+  function sendCam(item, msg) {
+    const c = camCtls.get(item.id);
+    if (!c?.conn.open) { ctx.toast('Il cellulare non è collegato a questa sorgente.', 'error'); return; }
+    if (!c.caps?.zoom) { ctx.toast('Questo cellulare non permette lo zoom dal browser: usa lo zoom digitale qui sotto.', 'error'); return; }
+    c.conn.send(msg);
+  }
+
   function onConnection(conn) {
     if (conn.metadata?.key !== ids.key) { conn.on('open', () => conn.close()); return; }
+    if (conn.metadata?.role === 'cam') {
+      const slot = conn.metadata.slot;
+      conn.on('open', () => camCtls.set(slot, { conn, caps: null }));
+      conn.on('data', msg => {
+        if (msg?.t !== 'camcaps') return;
+        const c = camCtls.get(slot) || { conn };
+        c.caps = msg;
+        camCtls.set(slot, c);
+        if (ctx.getSelectedId() === slot) ctx.renderProps();
+      });
+      conn.on('close', () => { if (camCtls.get(slot)?.conn === conn) camCtls.delete(slot); });
+      return;
+    }
     conn.on('open', () => {
       controls.add(conn);
       conn.send(snapshot());

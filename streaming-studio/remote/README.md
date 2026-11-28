@@ -21,6 +21,25 @@ Con **Rigenera codici** invalidi tutti i link e i QR già distribuiti.
 
 Puoi collegare più cellulari: ogni sorgente «Telecamera cellulare» ha il suo QR.
 
+### Zoom e inquadratura di tutto il campo
+- **Sul cellulare**: riquadro *Zoom e inquadratura* con i pulsanti rapidi (**0,5× Grandangolo**, 1×, 2×, 4×),
+  lo slider e il **pizzico a due dita** sull'anteprima.
+- **Dal tablet**: nelle proprietà della sorgente ci sono **🔍＋ Avvicina**, **🔍－ Allontana**,
+  **↔ Grandangolo: tutto il campo** e **1×**, che comandano lo zoom del cellulare durante la diretta.
+- **Obiettivo**: se il cellulare espone più fotocamere, puoi scegliere quella grandangolare dall'elenco «Obiettivo».
+- **Zoom digitale** (proprietà della sorgente sul tablet): per i cellulari che non permettono lo zoom dal browser.
+  Ingrandisce l'immagine ricevuta, e con «Sposta inquadratura» segui l'azione. Oltre 2× l'immagine perde nitidezza.
+
+Lo zoom ottico e il grandangolo dipendono dal cellulare e da Chrome: molti Android recenti arrivano a 0,5×,
+altri si fermano a 1× (in quel caso compare un avviso sul cellulare).
+
+**Per inquadrare tutto il campo «come una GoPro»:**
+1. usa il **grandangolo (0,5×)** e la qualità **1080p**;
+2. tieni il cellulare **in orizzontale**, in alto e dietro la linea di fondo o a bordo campo all'altezza della rete
+   (un treppiede o un'asta da 2–3 metri aiuta molto);
+3. meglio la Wi-Fi della palestra o un cellulare in 4G/5G con segnale pieno, perché la qualità dipende dalla rete.
+
+
 ### Telecomando
 📱 → **Telecomando** → inquadra il QR. Dal cellulare puoi:
 - lanciare **⟲ REPLAY 10s**, tornare al live e segnare un **highlight**;
