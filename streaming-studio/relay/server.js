@@ -20,6 +20,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createRestreamHandler } from './restream.js';
+import { handleFetch, handleOverlaySocket } from './overlay.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, '..');
@@ -53,6 +54,7 @@ const restream = createRestreamHandler({ dir: here, relayToken: TOKEN });
 
 async function handleHttp(req, res) {
   if (await restream(req, res)) return;
+  if (await handleFetch(req, res, { relayToken: TOKEN })) return;
   serveStatic(req, res);
 }
 
@@ -60,7 +62,16 @@ const server = tls
   ? https.createServer({ cert: fs.readFileSync(process.env.TLS_CERT), key: fs.readFileSync(process.env.TLS_KEY) }, handleHttp)
   : http.createServer(handleHttp);
 
-const wss = new WebSocketServer({ server, path: '/relay', maxPayload: 16 * 1024 * 1024 });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+const overlayWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+overlayWss.on('connection', (ws, req) => handleOverlaySocket(ws, req, { relayToken: TOKEN }));
+
+server.on('upgrade', (req, socket, head) => {
+  const { pathname } = new URL(req.url, 'http://x');
+  const target = pathname === '/relay' ? wss : pathname === '/overlay' ? overlayWss : null;
+  if (!target) { socket.destroy(); return; }
+  target.handleUpgrade(req, socket, head, ws => target.emit('connection', ws, req));
+});
 
 const clamp = (v, min, max, def) => {
   const n = Number(v);

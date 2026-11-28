@@ -51,7 +51,7 @@ Install-IfMissing 'ffmpeg' 'Gyan.FFmpeg' 'ffmpeg'
 Install-IfMissing 'cloudflared' 'Cloudflare.cloudflared' 'cloudflared'
 
 # 2. Dipendenze del relay
-if (-not (Test-Path (Join-Path $PSScriptRoot 'node_modules\qrcode-terminal'))) {
+if (-not (Test-Path (Join-Path $PSScriptRoot 'node_modules\puppeteer-core'))) {
     Write-Step 'Installo i componenti del relay (solo la prima volta)'
     & npm.cmd install --no-audit --no-fund | Out-Host
     if ($LASTEXITCODE -ne 0) { Stop-WithError 'npm install non e'' riuscito. Controlla la connessione a internet.' }
