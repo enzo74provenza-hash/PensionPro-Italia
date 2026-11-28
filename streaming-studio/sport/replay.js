@@ -5,7 +5,7 @@
 // ultimi N secondi si prendono la coda del segmento precedente e la parte già
 // registrata di quello corrente. Un highlight conserva i riferimenti ai suoi
 // segmenti, quindi resta disponibile anche quando il buffer va avanti.
-import { pickMime } from '../js/output.js';
+import { pickMime, pickReplayMime } from '../js/output.js';
 
 export class ReplayBuffer {
   constructor({ segmentSeconds = 40 } = {}) {
@@ -21,7 +21,7 @@ export class ReplayBuffer {
     this.stream = stream;
     this.vb = videoBitrate;
     this.ab = audioBitrate;
-    this.mime = pickMime(true);
+    this.mime = pickReplayMime();
     this.active = true;
     this.cur = this._newSegment();
     this.timer = setInterval(() => this._rotate(), this.segmentSeconds * 1000);
@@ -61,6 +61,20 @@ export class ReplayBuffer {
     if (!this.cur) return 0;
     const from = this.prev ? this.prev.start : this.cur.start;
     return (performance.now() - from) / 1000;
+  }
+
+  // Come clip(), ma prima chiede al registratore i dati non ancora consegnati
+  // (con l'MP4 arrivano a blocchi di alcuni secondi: senza questo mancherebbe la fine dell'azione).
+  async clipFresh(seconds) {
+    const seg = this.cur;
+    if (seg && seg.rec.state === 'recording') {
+      await new Promise(resolve => {
+        const t = setTimeout(resolve, 600);
+        seg.rec.addEventListener('dataavailable', () => { clearTimeout(t); setTimeout(resolve, 30); }, { once: true });
+        try { seg.rec.requestData(); } catch { clearTimeout(t); resolve(); }
+      });
+    }
+    return this.clip(seconds);
   }
 
   // Parti da riprodurre per gli ultimi `seconds` secondi: [{ blob, from, to }]
@@ -121,6 +135,12 @@ export class ClipPlayer {
     el.load();
     await once(el, 'loadedmetadata');
     if (token !== this._token) return;
+    // Se il file contiene meno di quanto previsto (dati ancora in arrivo), si allinea la
+    // fine della clip all'ultimo fotogramma disponibile, mantenendone la durata.
+    if (isFinite(el.duration) && el.duration > 0 && el.duration < p.to - 0.3) {
+      const len = p.to - p.from;
+      p = { ...p, to: el.duration, from: Math.max(0, el.duration - len) };
+    }
     if (p.from > 0.05) {
       el.currentTime = p.from;
       await once(el, 'seeked', 3000);
