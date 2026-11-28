@@ -147,6 +147,10 @@
         <div data-mode="relay">
           <label>URL del relay <input name="relayUrl" type="url" placeholder="wss://il-tuo-server:8443/relay"></label>
           <label>Token del relay <input name="relayToken" type="password" autocomplete="off"></label>
+          <div class="restream-box">
+            <button type="button" class="small-btn" id="btnCheckRelay">🩺 Verifica relay</button>
+            <span class="muted small" id="relayCheck">Controlla se il relay sul PC è acceso, raggiungibile e aggiornato.</span>
+          </div>
           <label>Servizio
             <select name="rtmpPreset">
               <option value="custom">Personalizzato</option>

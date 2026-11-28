@@ -19,8 +19,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { createRestreamHandler } from './restream.js';
-import { handleFetch, handleOverlaySocket } from './overlay.js';
+import { createRestreamHandler, restreamEnabled } from './restream.js';
+import { handleFetch, handleOverlaySocket, findBrowser } from './overlay.js';
+
+const RELAY_VERSION = 3;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, '..');
@@ -52,7 +54,25 @@ function serveStatic(req, res) {
 
 const restream = createRestreamHandler({ dir: here, relayToken: TOKEN });
 
+// Stato del relay, usato dall'app per la diagnosi («Verifica relay»).
+function health(req, res) {
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname !== '/health') return false;
+  const body = {
+    app: 'studio-live-relay',
+    version: RELAY_VERSION,
+    tokenOk: TOKEN ? url.searchParams.get('token') === TOKEN : true,
+    puppeteer: fs.existsSync(path.join(here, 'node_modules', 'puppeteer-core')),
+    browser: !!findBrowser(),
+    restream: restreamEnabled(here),
+  };
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+  res.end(JSON.stringify(body));
+  return true;
+}
+
 async function handleHttp(req, res) {
+  if (health(req, res)) return;
   if (await restream(req, res)) return;
   if (await handleFetch(req, res, { relayToken: TOKEN })) return;
   serveStatic(req, res);

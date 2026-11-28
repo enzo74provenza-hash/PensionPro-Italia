@@ -37,7 +37,7 @@ export async function handleFetch(req, res, { relayToken }) {
 
 // ---------------------------------------------------------------- pagine web
 
-function findBrowser() {
+export function findBrowser() {
   if (process.env.BROWSER_PATH && fs.existsSync(process.env.BROWSER_PATH)) return process.env.BROWSER_PATH;
   const pf = process.env['PROGRAMFILES'] || 'C:\\Program Files';
   const pf86 = process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)';
