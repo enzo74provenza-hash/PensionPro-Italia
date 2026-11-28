@@ -22,7 +22,21 @@ Tutto il codice sportivo è in questa cartella. L'app principale chiama solo `in
   **🎬 Scarica montaggio** crea un unico video con tutte le azioni, ciascuna preceduta da un cartello con descrizione e minuto.
 - Tasti rapidi con la tastiera: **R** replay, **H** highlight.
 
-Gli highlight restano in memoria finché l'app è aperta: scarica quelli che vuoi conservare.
+### 📁 Archivio highlight
+Ogni highlight viene **salvato automaticamente sul tablet** e resta anche chiudendo l'app o spegnendo il tablet.
+Dal pulsante **📁 Archivio**, nel riquadro «Replay e highlights», trovi gli highlight divisi per partita (squadre e data), ciascuno con:
+- **👁 rivedi**, con anteprima nella finestra;
+- **📺 manda in onda**;
+- **⬇ scarica**;
+- **✕ elimina**.
+
+Per ogni partita puoi anche:
+- creare il **🎬 montaggio** in un unico video;
+- scaricare lo **🗜 ZIP** con tutti i video;
+- **🗑 eliminare** la partita per liberare spazio. L'archivio indica quanto spazio occupa.
+
+Il video di un tratto di registrazione viene salvato una volta sola anche se contiene più highlight.
+Video singoli, montaggio e ZIP vengono preparati in tempo reale: servono circa tanti secondi quanto dura il video.
 L'esportazione avviene in tempo reale, quindi una clip di 13 secondi richiede circa 13 secondi.
 
 ## Scouting pallavolo (pulsante «🏐 Scout» in alto)
