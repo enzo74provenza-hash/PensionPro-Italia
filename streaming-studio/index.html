@@ -25,14 +25,16 @@
       <span id="stats" class="mono muted"></span>
     </div>
     <div class="top-actions">
+      <button id="btnLayout" class="icon-btn" title="Disposizione dei pannelli">🧩</button>
+      <button id="btnFocus" class="icon-btn" title="Solo video (modalità focus)">🎬</button>
       <button id="btnFullscreen" class="icon-btn" title="Schermo intero">⛶</button>
       <button id="btnSettings" class="icon-btn" title="Impostazioni">⚙</button>
     </div>
   </header>
 
   <main class="layout">
-    <aside class="panel left">
-      <section class="card">
+    <aside class="dock dock-left panel left" data-dock="left">
+      <section class="card" data-panel="scenes" data-title="Scene">
         <div class="card-head">
           <h2>Scene</h2>
           <button id="btnAddScene" class="small-btn" title="Aggiungi scena">＋</button>
@@ -44,7 +46,7 @@
           <button id="btnDelScene" class="small-btn danger">Elimina</button>
         </div>
       </section>
-      <section class="card grow">
+      <section class="card grow" data-panel="sources" data-title="Sorgenti">
         <div class="card-head">
           <h2>Sorgenti</h2>
           <button id="btnAddSource" class="small-btn" title="Aggiungi sorgente">＋</button>
@@ -60,38 +62,42 @@
     </aside>
 
     <section class="stage">
-      <div class="preview-wrap" id="previewWrap">
-        <canvas id="program"></canvas>
-        <canvas id="overlay"></canvas>
-      </div>
-      <div class="transition-bar">
-        <label>Transizione
-          <select id="transitionType">
-            <option value="fade">Dissolvenza</option>
-            <option value="cut">Taglio</option>
-          </select>
-        </label>
-        <label>Durata
-          <select id="transitionDur">
-            <option value="200">200 ms</option>
-            <option value="400" selected>400 ms</option>
-            <option value="800">800 ms</option>
-            <option value="1500">1,5 s</option>
-          </select>
-        </label>
-        <span class="muted hint">Trascina le sorgenti sull'anteprima · pizzica con due dita per ridimensionare</span>
-      </div>
-      <section class="card mixer-card">
-        <div class="card-head">
-          <h2>Mixer audio</h2>
-          <button id="btnMic" class="small-btn">🎙 Attiva microfono</button>
+      <div class="preview-area" id="previewArea">
+        <div class="preview-wrap" id="previewWrap">
+          <canvas id="program"></canvas>
+          <canvas id="overlay"></canvas>
         </div>
-        <div id="mixer" class="mixer"></div>
-      </section>
+      </div>
+      <div class="dock dock-bottom" data-dock="bottom">
+        <div class="transition-bar card" data-panel="transition" data-title="Transizione">
+          <label>Transizione
+            <select id="transitionType">
+              <option value="fade">Dissolvenza</option>
+              <option value="cut">Taglio</option>
+            </select>
+          </label>
+          <label>Durata
+            <select id="transitionDur">
+              <option value="200">200 ms</option>
+              <option value="400" selected>400 ms</option>
+              <option value="800">800 ms</option>
+              <option value="1500">1,5 s</option>
+            </select>
+          </label>
+          <span class="muted hint">Trascina le sorgenti sull'anteprima · pizzica con due dita per ridimensionare</span>
+        </div>
+        <section class="card mixer-card" data-panel="mixer" data-title="Mixer audio">
+          <div class="card-head">
+            <h2>Mixer audio</h2>
+            <button id="btnMic" class="small-btn">🎙 Attiva microfono</button>
+          </div>
+          <div id="mixer" class="mixer"></div>
+        </section>
+      </div>
     </section>
 
-    <aside class="panel right">
-      <section class="card controls">
+    <aside class="dock dock-right panel right" data-dock="right">
+      <section class="card controls" data-panel="controls" data-title="Diretta e registrazione">
         <button id="btnStream" class="big-btn stream">▶ Avvia diretta</button>
         <button id="btnRecord" class="big-btn record">● Avvia registrazione</button>
         <div class="row">
@@ -100,12 +106,13 @@
         </div>
         <div id="outputInfo" class="muted small"></div>
       </section>
-      <section class="card grow">
+      <section class="card grow" data-panel="props" data-title="Proprietà">
         <div class="card-head"><h2>Proprietà</h2></div>
         <div id="props" class="props"><p class="muted">Seleziona una sorgente.</p></div>
       </section>
     </aside>
   </main>
+  <div id="dockHidden" hidden></div>
 
   <!-- Aggiungi sorgente -->
   <dialog id="addSourceDlg">

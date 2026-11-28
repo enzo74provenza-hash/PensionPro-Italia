@@ -122,6 +122,22 @@ ffmpeg verso il server RTMP. Se non hai un certificato, puoi esporre il relay
 (`cloudflared tunnel --url http://localhost:8080`) e usare l'indirizzo `wss://…/relay`
 che ottieni. In quel caso puoi aprire l'app direttamente dallo stesso indirizzo.
 
+## Disposizione della regia
+
+Il **video resta sempre al centro** e si allarga da solo quando liberi spazio.
+
+- **Ogni pannello** (Scene, Sorgenti, Transizione, Mixer, Diretta e registrazione, Replay e highlights, Proprietà)
+  ha una barra con questi comandi: **◀ ▼ ▶** per spostarlo a sinistra, sotto il video o a destra, **–** per ridurlo alla sola barra
+  e **✕** per nasconderlo.
+- **Colonne laterali**: trascina il loro bordo verso il video per stringerle o allargarle.
+- **🧩 Layout** (in alto):
+  - riattiva i pannelli nascosti e cambia la loro posizione e il loro ordine;
+  - disposizioni pronte: **Regia completa**, **Partita** (video grande con scene, comandi e replay), **Solo essenziale**;
+  - colonne strette, normali o larghe.
+- **🎬 Focus** (oppure il tasto **F**): video a tutto schermo con una barra di comandi essenziali
+  (Diretta, Rec, Replay, Highlight, scene). Si esce con **✕** o con **Esc**.
+- La disposizione resta salvata sul tablet.
+
 ## Qualità automatica in base alla connessione
 
 Con **⚙ Impostazioni → Video → Qualità automatica**, attiva di default, l'app sceglie da sola la qualità della diretta:
