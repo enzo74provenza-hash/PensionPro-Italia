@@ -86,7 +86,9 @@ export function initSport(ctx) {
       ctx.toast('Buffer replay attivato: premi di nuovo REPLAY tra qualche secondo.');
       return;
     }
-    if (buffer.available < 3) { ctx.toast('Buffer ancora vuoto: attendi qualche secondo.'); return; }
+    const avail = buffer.available;
+    if (avail < 3) { ctx.toast('Buffer ancora vuoto: attendi qualche secondo.'); return; }
+    if (avail < 10) ctx.toast(`Buffer avviato da poco: replay di ${Math.floor(avail)} s (dai prossimi secondi sarà sempre di 10 s).`);
     playReplay(10);
   }
 

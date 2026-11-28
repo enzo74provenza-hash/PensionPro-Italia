@@ -13,7 +13,9 @@ Tutto il codice sportivo è in questa cartella. L'app principale chiama solo `in
 - **▣ Live nel riquadro**: durante il replay chi guarda la diretta vede comunque il gioco in un riquadro «LIVE» nell'angolo.
 - **🐢 Slow-mo**: replay a metà velocità (i 10 secondi durano 20).
 - **Buffer**: si attiva da solo quando avvii la diretta o la registrazione (oppure con «Attiva buffer»).
-  Tiene in memoria circa gli ultimi 40–80 secondi e consuma un po' di batteria.
+  Registra a blocchi di 40 secondi che si sovrappongono di 15 secondi, quindi il replay ha sempre **10 secondi pieni**,
+  anche subito dopo un cambio di blocco (fanno eccezione solo i primi 10 secondi dall'attivazione).
+  Consuma un po' di batteria.
 - **★ Highlight**: salva l'azione appena successa (10 s prima e 3 s dopo).
   Dallo scouting gli highlight si creano anche **in automatico** su ace, attacchi punto e muri punto.
 - Per ogni highlight: **▶** lo manda in onda, **⬇** lo scarica come video, **✕** lo elimina.
