@@ -30,6 +30,16 @@ Puoi collegare più cellulari: ogni sorgente «Telecamera cellulare» ha il suo 
 - **Zoom digitale** (proprietà della sorgente sul tablet): per i cellulari che non permettono lo zoom dal browser.
   Ingrandisce l'immagine ricevuta, e con «Sposta inquadratura» segui l'azione. Oltre 2× l'immagine perde nitidezza.
 
+**Fotocamera del tablet**: le stesse funzioni sono nelle proprietà della sorgente «Fotocamera»: zoom ottico
+(Avvicina, Allontana, Grandangolo, 1×) con l'indicazione dei limiti del tablet, zoom digitale e spostamento dell'inquadratura.
+
+**Dal telecomando** (📱 → Telecomando), per la fotocamera del tablet e per i cellulari collegati, puoi usare:
+- zoom ottico 🔍＋ 🔍－ ↔ Largo 1×;
+- zoom digitale ＋ － ⟲;
+- spostamento dell'inquadratura ← ↑ ↓ →.
+
+Così manovri l'inquadratura senza toccare il tablet sul supporto.
+
 Lo zoom ottico e il grandangolo dipendono dal cellulare e da Chrome: molti Android recenti arrivano a 0,5×,
 altri si fermano a 1× (in quel caso compare un avviso sul cellulare).
 

@@ -8,6 +8,7 @@
 // Ogni link contiene un codice segreto: chi non ce l'ha viene rifiutato.
 import { loadPeer, peerOptions, qrSvg, randomId } from './libs.js';
 import { registerExternalTypes } from './external.js';
+import { cameraZoom } from '../js/sources.js';
 
 const STORE_KEY = 'studioLive.remote.v1';
 
@@ -255,6 +256,7 @@ export function initRemote(ctx) {
           text: i.type === 'text' ? i.settings.text : undefined,
           fields: t?.remoteFields ? fields : undefined,
           timer: i.type === 'timer' ? { running: !!i.settings.runningSince } : undefined,
+          zoom: i.type === 'camera' || i.type === 'phoneCam' ? true : undefined,
         };
       }),
       replay: { active: !!sport?.player.active, buffer: !!sport?.buffer.active },
@@ -303,6 +305,28 @@ export function initRemote(ctx) {
       }
       case 'timer':
         if (item?.type === 'timer' && ['start', 'pause', 'reset'].includes(msg.action)) ctx.TYPES.timer.timerAction(item, msg.action);
+        break;
+      case 'camzoom': {
+        const act = ['in', 'out', 'wide', 'reset'].includes(msg.action) ? msg.action : null;
+        if (!item || !act) break;
+        if (item.type === 'camera') cameraZoom(item, act).then(() => ctx.save());
+        if (item.type === 'phoneCam') {
+          const c = camCtls.get(item.id);
+          if (c?.conn.open && c.caps?.zoom) c.conn.send(act === 'in' || act === 'out' ? { t: 'zoomStep', dir: act === 'in' ? 1 : -1 } : { t: act });
+        }
+        break;
+      }
+      case 'dzoom':
+        if (item && (item.type === 'camera' || item.type === 'phoneCam')) {
+          const s = item.settings;
+          if (msg.action === 'in') s.dzoom = Math.min(4, (Number(s.dzoom) || 1) * 1.25);
+          if (msg.action === 'out') s.dzoom = Math.max(1, (Number(s.dzoom) || 1) * 0.8);
+          if (msg.action === 'reset') { s.dzoom = 1; s.panX = 0; s.panY = 0; }
+          if (['left', 'right'].includes(msg.action)) s.panX = Math.max(-1, Math.min(1, (Number(s.panX) || 0) + (msg.action === 'right' ? 0.2 : -0.2)));
+          if (['up', 'down'].includes(msg.action)) s.panY = Math.max(-1, Math.min(1, (Number(s.panY) || 0) + (msg.action === 'down' ? 0.2 : -0.2)));
+          ctx.save();
+          if (ctx.getSelectedId() === item.id) ctx.renderProps();
+        }
         break;
       case 'replay': sport?.replayButton(); break;
       case 'stopReplay': sport?.stopReplay(); break;

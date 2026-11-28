@@ -1,5 +1,5 @@
 // Studio Live — regia di streaming per tablet nel browser.
-import { TYPES, typeFields } from './sources.js';
+import { TYPES, typeFields, cameraZoomInfo } from './sources.js';
 import { Compositor } from './compositor.js';
 import { AudioEngine } from './audio.js';
 import { Editor } from './editor.js';
@@ -466,7 +466,17 @@ async function renderProps() {
     } else if (f.type === 'number') {
       nodes.push(field(f.label, el('input', { type: 'number', value: s[f.key] ?? 0, onchange: e => apply(Number(e.target.value) || 0) })));
     } else if (f.type === 'button') {
-      nodes.push(el('button', { class: 'small-btn primary', onclick: () => f.action(it) }, f.label));
+      nodes.push(el('button', { class: 'small-btn primary', onclick: async () => {
+        const msg = await f.action(it);
+        if (typeof msg === 'string' && msg) toast(msg, 'error');
+        else if (it.type === 'camera') { save(); renderProps(); }
+      } }, f.label));
+    } else if (f.type === 'zoominfo') {
+      const z = cameraZoomInfo(it.id);
+      const fmt = v => `${Math.round(v * 10) / 10}×`.replace('.', ',');
+      nodes.push(el('div', { class: 'muted small' }, z
+        ? `Zoom ottico ${fmt(z.value)} (da ${fmt(z.min)} a ${fmt(z.max)})${z.min < 1 ? ' · grandangolo disponibile' : ''}`
+        : 'Questa fotocamera non permette lo zoom ottico dal browser: usa lo zoom digitale.'));
     } else if (f.type === 'textarea') {
       nodes.push(field(f.label, el('textarea', { oninput: e => { s[f.key] = e.target.value; save(); } }, s[f.key])));
     } else if (f.type === 'device') {

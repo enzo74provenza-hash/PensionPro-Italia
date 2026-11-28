@@ -369,6 +369,15 @@ function renderControl() {
       const row = el('div', { class: 'item' },
         el('span', {}, it.icon), el('span', { class: 'name' }, it.name),
         el('button', { class: it.visible ? 'on' : '', onclick: () => send({ t: 'visible', id: it.id, v: !it.visible }) }, it.visible ? 'Visibile' : 'Nascosto'));
+      if (it.zoom) {
+        const b = (label, msg) => el('button', { onclick: () => send({ id: it.id, ...msg }) }, label);
+        return el('div', { class: 'fieldbox' }, row,
+          el('div', { class: 'hint' }, 'Zoom ottico'),
+          el('div', { class: 'row' }, b('🔍＋', { t: 'camzoom', action: 'in' }), b('🔍－', { t: 'camzoom', action: 'out' }), b('↔ Largo', { t: 'camzoom', action: 'wide' }), b('1×', { t: 'camzoom', action: 'reset' })),
+          el('div', { class: 'hint' }, 'Zoom digitale e spostamento'),
+          el('div', { class: 'row' }, b('＋', { t: 'dzoom', action: 'in' }), b('－', { t: 'dzoom', action: 'out' }), b('⟲', { t: 'dzoom', action: 'reset' })),
+          el('div', { class: 'row' }, b('←', { t: 'dzoom', action: 'left' }), b('↑', { t: 'dzoom', action: 'up' }), b('↓', { t: 'dzoom', action: 'down' }), b('→', { t: 'dzoom', action: 'right' })));
+      }
       if (it.fields) {
         const labels = { title: 'Nome / titolo', subtitle: 'Ruolo', text: 'Testo che scorre', label: 'Etichetta' };
         const inputs = Object.entries(it.fields).map(([k, v]) => {
