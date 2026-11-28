@@ -39,12 +39,12 @@ function serveStatic(req, res) {
   if (rel.endsWith('/')) rel += 'index.html';
   const file = path.resolve(appDir, '.' + rel);
   if (!file.startsWith(appDir + path.sep) || file.startsWith(path.join(appDir, 'relay'))) {
-    res.writeHead(404).end();
+    res.writeHead(404, { 'Access-Control-Allow-Origin': '*' }).end();
     return;
   }
   fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404).end('Non trovato'); return; }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    if (err) { res.writeHead(404, { 'Access-Control-Allow-Origin': '*' }).end('Non trovato'); return; }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' });
     res.end(data);
   });
 }

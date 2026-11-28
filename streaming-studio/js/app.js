@@ -5,6 +5,7 @@ import { AudioEngine } from './audio.js';
 import { Editor } from './editor.js';
 import { Recorder, WhipPublisher, RelayPublisher, WakeLock } from './output.js';
 import { capabilities, listDevices, fileToDataURL, shrinkImage } from './media.js';
+import { initSport } from '../sport/index.js';
 
 const $ = sel => document.querySelector(sel);
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -27,6 +28,7 @@ const DEFAULT_SETTINGS = {
   micDeviceId: '', echoCancellation: false, noiseSuppression: true, autoGainControl: false, monitor: false,
   micEnabled: true, micVolume: 1, micMuted: false,
   transition: 'fade', transitionDur: 400,
+  recordClean: true,
 };
 
 // ---------------------------------------------------------------- stato
@@ -106,6 +108,8 @@ let recSince = 0;
 let micStream = null;
 let outStream = null;
 let outFps = 0;
+let cleanStream = null;
+let cleanFps = 0;
 
 function getOutStream() {
   const fps = Number(state.settings.fps);
@@ -115,6 +119,17 @@ function getOutStream() {
     outFps = fps;
   }
   return outStream;
+}
+
+// Feed pulito: la partita senza replay (per registrazione e buffer dei replay).
+function getCleanStream() {
+  const fps = Number(state.settings.fps);
+  if (!cleanStream || cleanFps !== fps) {
+    const v = compositor.clean.captureStream(fps).getVideoTracks()[0];
+    cleanStream = new MediaStream([v, audio.track]);
+    cleanFps = fps;
+  }
+  return cleanStream;
 }
 
 // ---------------------------------------------------------------- runtime sorgenti
@@ -260,6 +275,8 @@ async function addSource(type) {
     }
   } else if (type === 'text') {
     item = makeItem(type, name, { x: Math.round(W * 0.05), y: Math.round(H * 0.8) }, { size: Math.round(H / 14), bgOn: true, bg: '#c0262d' });
+  } else if (type === 'volleyScore') {
+    item = makeItem(type, name, { x: Math.round(W * 0.03), y: Math.round(H * 0.04) }, { size: Math.round(H / 24) });
   } else if (type === 'color') {
     item = makeItem(type, name, { x: 0, y: Math.round(H * 0.82), w: W, h: Math.round(H * 0.18) }, { color: '#101522' });
   } else {
@@ -642,7 +659,7 @@ async function toggleRecord() {
   if (!capabilities.mediaRecorder) return toast('Registrazione non supportata da questo browser.', 'error');
   await audio.resume();
   try {
-    recorder.start(getOutStream(), { videoBitrate: Number(state.settings.videoBitrate), audioBitrate: Number(state.settings.audioBitrate) });
+    recorder.start(state.settings.recordClean ? getCleanStream() : getOutStream(), { videoBitrate: Number(state.settings.videoBitrate), audioBitrate: Number(state.settings.audioBitrate) });
   } catch (err) {
     return toast('Impossibile registrare: ' + err.message, 'error');
   }
@@ -922,7 +939,12 @@ async function connectRestream() {
     try {
       cfgRes = await fetch(`${base}/restream/config`, { cache: 'no-store' });
     } catch {
-      return fail(`Il relay non risponde (${host}). Controlla che sul PC le finestre del relay siano aperte e che l'indirizzo sia quello attuale: cambia a ogni avvio, quindi riscansiona il QR.`);
+      // Il browser nasconde le risposte non autorizzate (CORS): si prova a capire almeno se il server esiste.
+      let reachable = false;
+      try { await fetch(`${base}/`, { mode: 'no-cors', cache: 'no-store' }); reachable = true; } catch { /* irraggiungibile */ }
+      return fail(reachable
+        ? `L'indirizzo ${host} risponde, ma non è il relay aggiornato: il relay sul PC è fermo (pagina di errore di Cloudflare) oppure è una versione vecchia. Riavvia «Avvia relay Studio Live.bat» dallo ZIP aggiornato e riscansiona il QR.`
+        : `Il relay non risponde (${host}). Controlla che sul PC le finestre del relay siano aperte e che l'indirizzo sia quello attuale: cambia a ogni avvio, quindi riscansiona il QR.`);
     }
     if (cfgRes.status >= 500) {
       return fail(`Il tunnel esiste ma il relay sul PC non risponde (errore ${cfgRes.status}): riavvia «Avvia relay Studio Live.bat» e riscansiona il QR.`);
@@ -1046,9 +1068,16 @@ function applyLinkConfig() {
   setTimeout(() => toast('Relay configurato dal codice QR. Inserisci la chiave YouTube in ⚙ Impostazioni se non l\'hai già fatto.', 'ok'), 300);
 }
 
+let sport = null;
+
 function init() {
   if (handleRestreamCallback()) return;
   applyLinkConfig();
+  sport = initSport({
+    TYPES, compositor, programCanvas, getOutStream, getCleanStream, audio, toast, saveBlob,
+    getSettings: () => state.settings,
+    getTimes: () => ({ liveSince, recSince }),
+  });
   const [W, H] = dims();
   compositor.setSize(W, H);
   compositor.fps = Number(state.settings.fps);
@@ -1082,7 +1111,7 @@ function init() {
   }
   resumeRestreamPending();
   // Accesso per i test automatici/debug.
-  window.studio = { state, runtimes, audio, compositor, recorder, addSource, setActiveScene, startStream, stopStream, toggleRecord, startMic };
+  window.studio = { sport, state, runtimes, audio, compositor, recorder, addSource, setActiveScene, startStream, stopStream, toggleRecord, startMic };
 }
 
 init();

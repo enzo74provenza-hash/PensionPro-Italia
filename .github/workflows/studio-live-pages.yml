@@ -27,7 +27,7 @@ jobs:
         run: |
           mkdir -p _site
           cp -r streaming-studio/index.html streaming-studio/sw.js streaming-studio/manifest.webmanifest \
-                streaming-studio/css streaming-studio/js streaming-studio/icons _site/
+                streaming-studio/css streaming-studio/js streaming-studio/icons streaming-studio/sport _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

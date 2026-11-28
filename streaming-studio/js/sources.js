@@ -252,6 +252,6 @@ export function typeFields(type) {
       { key: 'color2', label: 'Secondo colore', type: 'color' },
       { key: 'radius', label: 'Angoli arrotondati', type: 'range', min: 0, max: 200, step: 1 },
     ];
-    default: return [];
+    default: return TYPES[type]?.fields || [];
   }
 }

@@ -1,0 +1,93 @@
+# Studio Live, modulo Sport
+
+Replay istantaneo, highlights, scouting di pallavolo e report finale.
+Tutto il codice sportivo è in questa cartella. L'app principale chiama solo `initSport()` (in `js/app.js`).
+
+## Replay e highlights (pannello «Replay e highlights» in regia)
+
+- **⟲ REPLAY 10s** (pulsante grande): manda in diretta gli ultimi **10 secondi** dell'azione, con la scritta «REPLAY».
+  Alla fine torna da solo al live; **■ Torna al live** lo interrompe prima. Tasto rapido: **R**.
+- **La registrazione della partita non si interrompe**: l'app registra un *feed pulito* (la partita senza replay),
+  mentre il replay va solo nella diretta. Si può disattivare in ⚙ Impostazioni → Video
+  («Registra la partita senza i replay»).
+- **▣ Live nel riquadro**: durante il replay chi guarda la diretta vede comunque il gioco in un riquadro «LIVE» nell'angolo.
+- **🐢 Slow-mo**: replay a metà velocità (i 10 secondi durano 20).
+- **Buffer**: si attiva da solo quando avvii la diretta o la registrazione (oppure con «Attiva buffer»).
+  Tiene in memoria circa gli ultimi 40–80 secondi e consuma un po' di batteria.
+- **★ Highlight**: salva l'azione appena successa (10 s prima e 3 s dopo).
+  Dallo scouting gli highlight si creano anche **in automatico** su ace, attacchi punto e muri punto.
+- Per ogni highlight: **▶** lo manda in onda, **⬇** lo scarica come video, **✕** lo elimina.
+  **🎬 Scarica montaggio** crea un unico video con tutte le azioni, ciascuna preceduta da un cartello con descrizione e minuto.
+- Tasti rapidi con la tastiera: **R** replay, **H** highlight.
+
+Gli highlight restano in memoria finché l'app è aperta: scarica quelli che vuoi conservare.
+L'esportazione avviene in tempo reale, quindi una clip di 13 secondi richiede circa 13 secondi.
+
+## Scouting pallavolo (pulsante «🏐 Scout» in alto)
+
+1. **Squadre**: nomi, sigle, colori e giocatori, uno per riga nel formato `numero nome ruolo`.
+2. **Partita e report**: formula (3 o 5 set), punti per set, squadra al servizio e rotazione iniziale
+   (P1 = palleggiatore in zona 1).
+3. **Scout**: tocca *giocatore → fondamentale → valutazione*.
+   - Se il numero di maglia non si legge, salta il giocatore (pulsante **?**): l'azione viene contata per la squadra.
+   - Dopo ogni azione l'app propone il fondamentale successivo più probabile
+     (battuta → ricezione avversaria → attacco → difesa…).
+   - Dopo battuta, ricezione, attacco o difesa puoi toccare la **zona** del campo.
+     Per l'attacco tocchi prima la zona di partenza e poi la zona colpita.
+   - Punteggio, set, battuta e **rotazioni** si aggiornano da soli. Usa **+1** per i punti senza azione registrata
+     (es. un errore avversario non scoutato) e **↶ Annulla** per correggere.
+   - Se registri la stessa azione dalle due parti (es. ace e ricezione errata, attacco murato e muro punto),
+     il punto viene contato una volta sola.
+
+| Valutazione | Battuta | Ricezione | Attacco | Muro | Difesa |
+|---|---|---|---|---|---|
+| `#` | Ace | Perfetta | Punto | Punto | Perfetta |
+| `+` | Positiva | Positiva | Positivo | Positivo | Positiva |
+| `!` | Media | Staccata | Rigiocato | Rigiocato | Rigiocabile |
+| `-` | Facile | Negativa | Difeso | Toccato | Scarsa |
+| `/` | Ritorno diretto | Ribaltata | Murato | Invasione | Ribaltata |
+| `=` | Errore | Errore (ace subito) | Errore | Mani out | Errore |
+
+4. **📝 Nota**: annotazione tattica con **minutaggio**: rotazione in difficoltà, zona scoperta, cambio palla mancato…
+   Set, punteggio e rotazione vengono compilati da soli.
+   Il minuto si riferisce alla **registrazione** in corso, altrimenti alla **diretta**, altrimenti all'apertura dell'app.
+   Così ritrovi le azioni nel video registrato.
+
+### Statistiche
+
+- **Tabellino**, per set o per l'intera partita, per giocatore e per squadra: punti, ace, errori in battuta,
+  attacchi punto, errori in attacco, murati, muri punto e % punto in attacco.
+- **Analisi**:
+  - ricezione: positiva, perfetta ed errori, per giocatore e per zona;
+  - attacco: % punto ed efficienza per giocatore, per zona di partenza e di destinazione, e in base alla qualità della ricezione;
+  - battuta;
+  - **cambio palla e break-point per rotazione**, cambio palla per qualità di ricezione e contro i singoli battitori avversari;
+  - zone del campo più attaccate dall'avversario;
+  - **indicazioni** automatiche per l'allenamento e per la prossima partita.
+- **Note**: annotazioni tattiche e azioni chiave (punti diretti ed errori) con il minuto.
+
+### Report finale
+
+Dalla scheda **Partita e report**:
+- **📊 Report Excel** (.xlsx), con i fogli Riepilogo e indicazioni, Tabellino per set, Giocatori di ciascuna squadra,
+  Ricezione, Attacco, Battuta, Rotazioni, Note e minutaggio, Eventi;
+- **🖨 Report da stampare / PDF**: pagina stampabile (Condividi → Stampa → Salva come PDF);
+- **💾 Salva partita / 📂 Apri partita**: backup in JSON, da conservare o da aprire su un altro dispositivo.
+
+### Tabellone in diretta
+
+Aggiungi la sorgente **Tabellone pallavolo** a una scena: mostra squadre, set vinti, parziali, punti e
+squadra al servizio, aggiornati in tempo reale dallo scouting. Puoi spostarlo e ridimensionarlo come ogni altra sorgente.
+
+## File
+
+| File | Contenuto |
+|---|---|
+| `index.js` | collegamento con l'app: pannello replay, pulsante Scout, tabellone, tasti rapidi |
+| `replay.js` | buffer di registrazione, lettore delle clip, esportazione video |
+| `volley-model.js` | modello della partita: eventi, punteggio, set, rotazioni |
+| `volley-stats.js` | tabellini, analisi e indicazioni |
+| `volley-ui.js` | pannello di scouting |
+| `report.js` | report Excel e pagina stampabile |
+| `xlsx.js` | generatore di file Excel senza librerie esterne |
+| `sport.css` | stili |
