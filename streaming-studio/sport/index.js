@@ -302,5 +302,5 @@ export function initSport(ctx) {
   renderCard();
   if (prefs.bufferOn) setTimeout(startBuffer, 1500);
 
-  return { buffer, player, highlights, store, panel, playReplay, addHighlight, videoTime, exportClips };
+  return { buffer, player, highlights, store, panel, playReplay, replayButton, stopReplay, addHighlight, videoTime, exportClips };
 }

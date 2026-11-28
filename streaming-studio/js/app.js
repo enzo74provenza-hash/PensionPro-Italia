@@ -6,6 +6,7 @@ import { Editor } from './editor.js';
 import { Recorder, WhipPublisher, RelayPublisher, WakeLock } from './output.js';
 import { capabilities, listDevices, fileToDataURL, shrinkImage } from './media.js';
 import { initSport } from '../sport/index.js';
+import { initRemote } from '../remote/host.js';
 
 const $ = sel => document.querySelector(sel);
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -138,6 +139,8 @@ async function ensureRuntime(item, { force = false, fresh = false } = {}) {
   const type = TYPES[item.type];
   if (!type) return;
   if (runtimes.has(item.id) && !force) return;
+  // Un'immagine che non si era caricata riprende le sue proporzioni quando funziona.
+  if (type.fitOnRecover && runtimes.get(item.id)?.error) fresh = true;
   releaseRuntime(item.id);
   if (type.needsGesture && !force) {
     runtimes.set(item.id, { error: 'Tocca "Avvia condivisione" nelle proprietà', release() {} });
@@ -173,7 +176,7 @@ async function fitNatural(item, type, rt) {
   }
   if (!w || !h) return;
   const [W, H] = dims();
-  const k = item.type === 'image' ? Math.min(W / w, H / h, 1) : Math.min(W / w, H / h);
+  const k = item.type === 'image' || item.type === 'imageUrl' ? Math.min(W / w, H / h, 1) : Math.min(W / w, H / h);
   item.w = Math.round(w * k);
   item.h = Math.round(h * k);
   item.x = Math.round((W - item.w) / 2);
@@ -275,6 +278,10 @@ async function addSource(type) {
     }
   } else if (type === 'text') {
     item = makeItem(type, name, { x: Math.round(W * 0.05), y: Math.round(H * 0.8) }, { size: Math.round(H / 14), bgOn: true, bg: '#c0262d' });
+  } else if (type === 'imageUrl' || type === 'webPage') {
+    const url = prompt(type === 'imageUrl' ? 'Indirizzo dell\'immagine (https://…):' : 'Indirizzo della pagina di overlay (https://…):', 'https://');
+    if (!url || !/^https?:\/\/./.test(url)) return;
+    item = makeItem(type, name, { x: 0, y: 0, w: W, h: H }, { url: url.trim() });
   } else if (type === 'volleyScore') {
     item = makeItem(type, name, { x: Math.round(W * 0.03), y: Math.round(H * 0.04) }, { size: Math.round(H / 24) });
   } else if (type === 'color') {
@@ -287,7 +294,7 @@ async function addSource(type) {
   selectedId = item.id;
   renderSources(); renderProps();
   save();
-  await ensureRuntime(item, { force: true, fresh: type !== 'camera' && type !== 'color' && type !== 'text' });
+  await ensureRuntime(item, { force: true, fresh: !['camera', 'color', 'text', 'phoneCam', 'webPage'].includes(type) });
 }
 
 function moveItem(dir) {
@@ -435,6 +442,12 @@ async function renderProps() {
       nodes.push(lab);
     } else if (f.type === 'color') {
       nodes.push(field(f.label, el('input', { type: 'color', value: s[f.key], oninput: e => { s[f.key] = e.target.value; save(); } })));
+    } else if (f.type === 'text') {
+      nodes.push(field(f.label, el('input', { type: 'text', value: s[f.key] ?? '', onchange: e => apply(e.target.value.trim()) })));
+    } else if (f.type === 'number') {
+      nodes.push(field(f.label, el('input', { type: 'number', value: s[f.key] ?? 0, onchange: e => apply(Number(e.target.value) || 0) })));
+    } else if (f.type === 'button') {
+      nodes.push(el('button', { class: 'small-btn primary', onclick: () => f.action(it) }, f.label));
     } else if (f.type === 'textarea') {
       nodes.push(field(f.label, el('textarea', { oninput: e => { s[f.key] = e.target.value; save(); } }, s[f.key])));
     } else if (f.type === 'device') {
@@ -1069,6 +1082,20 @@ function applyLinkConfig() {
 }
 
 let sport = null;
+let remote = null;
+
+// Aggiunge subito una sorgente alla scena attiva (usato dal pannello Cellulare).
+function addItem(type) {
+  const [W, H] = dims();
+  const scene = activeScene();
+  const count = scene.items.filter(i => i.type === type).length;
+  const item = makeItem(type, TYPES[type].label + (count ? ` ${count + 1}` : ''), { x: 0, y: 0, w: W, h: H });
+  scene.items.push(item);
+  selectedId = item.id;
+  renderSources(); renderProps(); save();
+  ensureRuntime(item, { force: true });
+  return item;
+}
 
 function init() {
   if (handleRestreamCallback()) return;
@@ -1077,6 +1104,13 @@ function init() {
     TYPES, compositor, programCanvas, getOutStream, getCleanStream, audio, toast, saveBlob,
     getSettings: () => state.settings,
     getTimes: () => ({ liveSince, recSince }),
+  });
+  remote = initRemote({
+    TYPES, runtimes, state, audio, toast,
+    getActiveScene: activeScene, setActiveScene, sceneOf, renderSources, renderProps, save, addItem,
+    getSelectedId: () => selectedId,
+    getSport: () => sport,
+    getStatus: () => ({ live: liveState, rec: recorder.active }),
   });
   const [W, H] = dims();
   compositor.setSize(W, H);
@@ -1111,7 +1145,7 @@ function init() {
   }
   resumeRestreamPending();
   // Accesso per i test automatici/debug.
-  window.studio = { sport, state, runtimes, audio, compositor, recorder, addSource, setActiveScene, startStream, stopStream, toggleRecord, startMic };
+  window.studio = { sport, get remote() { return remote; }, state, runtimes, audio, compositor, recorder, addSource, setActiveScene, startStream, stopStream, toggleRecord, startMic };
 }
 
 init();
