@@ -28,6 +28,7 @@ const DEFAULT_SETTINGS = {
   micDeviceId: '', echoCancellation: false, noiseSuppression: true, autoGainControl: false, monitor: false,
   micEnabled: true, micVolume: 1, micMuted: false,
   transition: 'fade', transitionDur: 400,
+  recordClean: true,
 };
 
 // ---------------------------------------------------------------- stato
@@ -107,6 +108,8 @@ let recSince = 0;
 let micStream = null;
 let outStream = null;
 let outFps = 0;
+let cleanStream = null;
+let cleanFps = 0;
 
 function getOutStream() {
   const fps = Number(state.settings.fps);
@@ -116,6 +119,17 @@ function getOutStream() {
     outFps = fps;
   }
   return outStream;
+}
+
+// Feed pulito: la partita senza replay (per registrazione e buffer dei replay).
+function getCleanStream() {
+  const fps = Number(state.settings.fps);
+  if (!cleanStream || cleanFps !== fps) {
+    const v = compositor.clean.captureStream(fps).getVideoTracks()[0];
+    cleanStream = new MediaStream([v, audio.track]);
+    cleanFps = fps;
+  }
+  return cleanStream;
 }
 
 // ---------------------------------------------------------------- runtime sorgenti
@@ -645,7 +659,7 @@ async function toggleRecord() {
   if (!capabilities.mediaRecorder) return toast('Registrazione non supportata da questo browser.', 'error');
   await audio.resume();
   try {
-    recorder.start(getOutStream(), { videoBitrate: Number(state.settings.videoBitrate), audioBitrate: Number(state.settings.audioBitrate) });
+    recorder.start(state.settings.recordClean ? getCleanStream() : getOutStream(), { videoBitrate: Number(state.settings.videoBitrate), audioBitrate: Number(state.settings.audioBitrate) });
   } catch (err) {
     return toast('Impossibile registrare: ' + err.message, 'error');
   }
@@ -1060,7 +1074,7 @@ function init() {
   if (handleRestreamCallback()) return;
   applyLinkConfig();
   sport = initSport({
-    TYPES, compositor, programCanvas, getOutStream, audio, toast, saveBlob,
+    TYPES, compositor, programCanvas, getOutStream, getCleanStream, audio, toast, saveBlob,
     getSettings: () => state.settings,
     getTimes: () => ({ liveSince, recSince }),
   });

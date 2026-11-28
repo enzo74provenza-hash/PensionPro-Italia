@@ -2,6 +2,8 @@
 
 .icon-btn.wide { width: auto; padding: 0 12px; font-size: 15px; font-weight: 600; }
 .sport-card .row { gap: 6px; }
+.replay-btn { background: #3a2a10; color: #ffd27a; font-size: 18px; }
+.replay-btn.active { background: var(--accent); color: #fff; }
 .hl-list { max-height: 220px; flex: none; }
 .hl-list li { min-height: 40px; }
 .hl-list li button:disabled { opacity: .35; }

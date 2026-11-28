@@ -19,8 +19,8 @@ function el(tag, attrs = {}, ...children) {
 }
 
 function loadPrefs() {
-  const def = { bufferOn: false, replaySeconds: 8, slowmo: false, preRoll: 10, postRoll: 3 };
-  try { return { ...def, ...JSON.parse(localStorage.getItem(PREFS_KEY)) }; } catch { return def; }
+  const def = { bufferOn: false, autoBuffer: true, replaySeconds: 10, slowmo: false, pipLive: true, preRoll: 10, postRoll: 3 };
+  try { const p = { ...def, ...JSON.parse(localStorage.getItem(PREFS_KEY)) }; p.replaySeconds = 10; return p; } catch { return def; }
 }
 
 /**
@@ -52,7 +52,8 @@ export function initSport(ctx) {
     if (buffer.active) return;
     try {
       const s = ctx.getSettings();
-      buffer.start(ctx.getOutStream(), { videoBitrate: Number(s.videoBitrate), audioBitrate: Number(s.audioBitrate) });
+      // Il buffer registra il feed pulito: i replay non finiscono dentro altri replay.
+      buffer.start(ctx.getCleanStream(), { videoBitrate: Number(s.videoBitrate), audioBitrate: Number(s.audioBitrate) });
       prefs.bufferOn = true; savePrefs();
     } catch (err) {
       ctx.toast('Impossibile avviare il buffer replay: ' + err.message, 'error');
@@ -77,6 +78,17 @@ export function initSport(ctx) {
     renderCard();
   }
 
+  // Pulsante REPLAY: 10 secondi dell'azione. Se il buffer è spento lo accende.
+  function replayButton() {
+    if (!buffer.active) {
+      startBuffer();
+      ctx.toast('Buffer replay attivato: premi di nuovo REPLAY tra qualche secondo.');
+      return;
+    }
+    if (buffer.available < 3) { ctx.toast('Buffer ancora vuoto: attendi qualche secondo.'); return; }
+    playReplay(10);
+  }
+
   function stopReplay() {
     if (!player.active) return;
     replayFade.ending = performance.now();
@@ -85,7 +97,7 @@ export function initSport(ctx) {
   player.onended = () => { replayFade.ending = 0; renderCard(); };
 
   // Sovrimpressione del replay sul programma.
-  ctx.compositor.overlays.push((g, now) => {
+  ctx.compositor.overlays.push((g, now, clean) => {
     if (!player.active || !player.el.videoWidth) return;
     const W = g.canvas.width, H = g.canvas.height;
     let a = Math.min(1, (now - replayFade.start) / 300);
@@ -107,8 +119,32 @@ export function initSport(ctx) {
     g.textBaseline = 'middle';
     g.textAlign = 'left';
     g.fillText(label, x0 + 18 * s, 55 * s);
+
+    // Riquadro LIVE: chi guarda la diretta non perde il gioco durante il replay.
+    if (prefs.pipLive && clean) {
+      const pw = Math.round(W * 0.28), ph = Math.round(pw * H / W);
+      const px = W - pw - 28 * s, py = H - ph - 28 * s;
+      g.fillStyle = '#fff';
+      g.fillRect(px - 3 * s, py - 3 * s, pw + 6 * s, ph + 6 * s);
+      g.drawImage(clean, px, py, pw, ph);
+      g.fillStyle = 'rgba(229,72,77,.95)';
+      g.font = `800 ${Math.round(20 * s)}px system-ui, sans-serif`;
+      const lw = g.measureText('● LIVE').width + 20 * s;
+      g.fillRect(px + 8 * s, py + 8 * s, lw, 32 * s);
+      g.fillStyle = '#fff';
+      g.fillText('● LIVE', px + 18 * s, py + 25 * s);
+    }
     g.globalAlpha = 1;
   });
+
+  // Il buffer parte da solo quando inizia la diretta o la registrazione.
+  setInterval(() => {
+    const { liveSince, recSince } = ctx.getTimes();
+    if (prefs.autoBuffer && (liveSince || recSince) && !buffer.active) {
+      startBuffer();
+      ctx.toast('Buffer replay attivato: il replay sarà disponibile tra pochi secondi.');
+    }
+  }, 2000);
 
   // ------------------------------------------------------------ highlights
 
@@ -162,19 +198,21 @@ export function initSport(ctx) {
       el('button', { title: 'Manda in onda', disabled: !h.parts, onclick: () => playReplay(0, h.parts) }, '▶'),
       el('button', { title: 'Scarica', disabled: !h.parts, onclick: () => exportClips([h], `highlight-${fmtTime(h.vt).replace(/:/g, '-')}`) }, '⬇'),
       el('button', { title: 'Elimina', onclick: () => { highlights.splice(highlights.indexOf(h), 1); renderCard(); } }, '✕')));
-    card.replaceChildren(
+    card.replaceChildren(...[
       el('div', { class: 'card-head' }, el('h2', {}, 'Replay e highlights'),
         el('button', { class: 'small-btn' + (buffer.active ? ' on' : ''), onclick: () => (buffer.active ? stopBuffer() : startBuffer()) }, buffer.active ? '● Buffer attivo' : 'Attiva buffer')),
+      player.active
+        ? el('button', { class: 'big-btn replay-btn active', onclick: stopReplay }, '■ Torna al live')
+        : el('button', { class: 'big-btn replay-btn', onclick: replayButton }, '⟲ REPLAY 10s'),
       el('div', { class: 'row' },
-        player.active
-          ? el('button', { class: 'small-btn primary', onclick: stopReplay }, '■ Torna al live')
-          : [5, 8, 15].map(s => el('button', { class: 'small-btn', disabled: !buffer.active, onclick: () => { prefs.replaySeconds = s; savePrefs(); playReplay(s); } }, `⟲ ${s}s`)),
         el('button', { class: 'small-btn' + (prefs.slowmo ? ' on' : ''), onclick: () => { prefs.slowmo = !prefs.slowmo; player.setRate(prefs.slowmo ? 0.5 : 1); savePrefs(); renderCard(); } }, '🐢 Slow-mo'),
+        el('button', { class: 'small-btn' + (prefs.pipLive ? ' on' : ''), title: 'Durante il replay mostra il live in un riquadro', onclick: () => { prefs.pipLive = !prefs.pipLive; savePrefs(); renderCard(); } }, '▣ Live nel riquadro'),
         el('button', { class: 'small-btn', disabled: !buffer.active, onclick: () => addHighlight(`Azione al minuto ${fmtTime(videoTime().sec)}`) }, '★ Highlight')),
+      el('div', { class: 'muted small' }, 'Il replay va solo in diretta: la registrazione della partita continua senza interruzioni (feed pulito).'),
       highlights.length ? el('ul', { class: 'list hl-list' }, hl) : el('div', { class: 'muted small' }, buffer.active ? `Tasti: R replay · H highlight. Ogni highlight salva ${prefs.preRoll}s prima e ${prefs.postRoll}s dopo.` : 'Il buffer registra di continuo gli ultimi secondi dell\'uscita per i replay (usa un po\' di batteria).'),
       highlights.some(h => h.parts) ? el('button', { class: 'small-btn', onclick: () => exportClips([...highlights].reverse(), `montaggio-highlights-${new Date().toISOString().slice(0, 10)}`) }, `🎬 Scarica montaggio (${highlights.filter(h => h.parts).length})`) : null,
       status,
-    );
+    ].flat().filter(Boolean));
   }
 
   // ------------------------------------------------------------ pallavolo
@@ -186,7 +224,7 @@ export function initSport(ctx) {
     videoTime,
     programCanvas: ctx.programCanvas,
     highlight: (label, opts) => addHighlight(label, opts),
-    replay: () => playReplay(),
+    replay: () => replayButton(),
   });
 
   const btn = el('button', { class: 'icon-btn wide', title: 'Scouting pallavolo', onclick: () => panel.show() }, '🏐 Scout');
@@ -257,7 +295,7 @@ export function initSport(ctx) {
   // Scorciatoie da tastiera.
   document.addEventListener('keydown', e => {
     if (e.target.closest?.('input, textarea, select') || document.querySelector('dialog[open]')) return;
-    if (e.key === 'r' || e.key === 'R') { player.active ? stopReplay() : playReplay(); }
+    if (e.key === 'r' || e.key === 'R') { player.active ? stopReplay() : replayButton(); }
     if (e.key === 'h' || e.key === 'H') addHighlight(`Azione al minuto ${fmtTime(videoTime().sec)}`);
   });
 

@@ -1,4 +1,9 @@
 // Compositore: disegna la scena attiva (con transizioni) sul canvas di programma.
+//
+// Due uscite:
+//  - "clean" (feed pulito): solo la scena, cioè la partita senza replay. È quella che
+//    viene registrata e usata dal buffer dei replay, così la registrazione non si interrompe.
+//  - "program": feed pulito + livelli sovrapposti (es. replay). È quella che va in diretta.
 import { TYPES } from './sources.js';
 
 export class Compositor {
@@ -16,12 +21,16 @@ export class Compositor {
     this._fpsT = performance.now();
     this._last = 0;
     this.running = false;
-    this.overlays = []; // funzioni (ctx, now) disegnate sopra la scena (es. replay)
+    this.overlays = []; // funzioni (ctx, now, clean) disegnate sopra la scena (es. replay)
+    this.clean = document.createElement('canvas');
+    this.cctx = this.clean.getContext('2d', { alpha: false });
   }
 
   setSize(w, h) {
     this.canvas.width = w;
     this.canvas.height = h;
+    this.clean.width = w;
+    this.clean.height = h;
   }
 
   setScene(scene, { type = 'fade', duration = 400 } = {}) {
@@ -57,7 +66,8 @@ export class Compositor {
   stop() { this.running = false; }
 
   render(now = performance.now()) {
-    const { ctx, canvas } = this;
+    const ctx = this.cctx;
+    const canvas = this.clean;
     ctx.globalAlpha = 1;
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -69,8 +79,11 @@ export class Compositor {
       else this.drawScene(this.prevScene, 1);
     }
     if (this.scene) this.drawScene(this.scene, t);
+    // Programma = feed pulito + livelli sovrapposti.
+    this.ctx.globalAlpha = 1;
+    this.ctx.drawImage(this.clean, 0, 0);
     for (const fn of this.overlays) {
-      try { fn(this.ctx, now); } catch { /* ignora */ }
+      try { fn(this.ctx, now, this.clean); } catch { /* ignora */ }
       this.ctx.globalAlpha = 1;
     }
 
@@ -83,7 +96,7 @@ export class Compositor {
   }
 
   drawScene(scene, alpha) {
-    const { ctx } = this;
+    const ctx = this.cctx;
     for (const item of scene.items) {
       if (!item.visible) continue;
       const type = TYPES[item.type];

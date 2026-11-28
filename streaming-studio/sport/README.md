@@ -5,11 +5,15 @@ Tutto il codice sportivo è in questa cartella. L'app principale chiama solo `in
 
 ## Replay e highlights (pannello «Replay e highlights» in regia)
 
-- **Attiva buffer**: l'app registra di continuo l'uscita di programma (circa gli ultimi 40–80 secondi).
-  Consuma un po' di batteria, quindi tienilo acceso solo durante le partite.
-- **⟲ 5s / 8s / 15s**: rimanda in onda gli ultimi secondi a schermo intero, con la scritta «REPLAY».
-  Alla fine torna da solo al live; **■ Torna al live** lo interrompe prima.
-- **🐢 Slow-mo**: replay a metà velocità.
+- **⟲ REPLAY 10s** (pulsante grande): manda in diretta gli ultimi **10 secondi** dell'azione, con la scritta «REPLAY».
+  Alla fine torna da solo al live; **■ Torna al live** lo interrompe prima. Tasto rapido: **R**.
+- **La registrazione della partita non si interrompe**: l'app registra un *feed pulito* (la partita senza replay),
+  mentre il replay va solo nella diretta. Si può disattivare in ⚙ Impostazioni → Video
+  («Registra la partita senza i replay»).
+- **▣ Live nel riquadro**: durante il replay chi guarda la diretta vede comunque il gioco in un riquadro «LIVE» nell'angolo.
+- **🐢 Slow-mo**: replay a metà velocità (i 10 secondi durano 20).
+- **Buffer**: si attiva da solo quando avvii la diretta o la registrazione (oppure con «Attiva buffer»).
+  Tiene in memoria circa gli ultimi 40–80 secondi e consuma un po' di batteria.
 - **★ Highlight**: salva l'azione appena successa (10 s prima e 3 s dopo).
   Dallo scouting gli highlight si creano anche **in automatico** su ace, attacchi punto e muri punto.
 - Per ogni highlight: **▶** lo manda in onda, **⬇** lo scarica come video, **✕** lo elimina.
