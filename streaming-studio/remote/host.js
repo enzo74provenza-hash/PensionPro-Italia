@@ -38,7 +38,7 @@ function loadIds() {
  *        renderSources, renderProps, getSelectedId, save, addItem, getSport, getStatus }
  */
 export function initRemote(ctx) {
-  registerExternalTypes(ctx.TYPES, { getSettings: () => ctx.state.settings });
+  registerExternalTypes(ctx.TYPES, { getSettings: () => ctx.state.settings, restartItem: ctx.restartItem });
 
   let ids = loadIds();
   let peer = null;

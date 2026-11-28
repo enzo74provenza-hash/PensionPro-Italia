@@ -8,6 +8,7 @@ import { capabilities, listDevices, fileToDataURL, shrinkImage } from './media.j
 import { initSport } from '../sport/index.js';
 import { initRemote } from '../remote/host.js';
 import { diagnoseRelay } from '../remote/relaycheck.js';
+import { looksLikeImage } from '../remote/external.js';
 
 const $ = sel => document.querySelector(sel);
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -282,7 +283,11 @@ async function addSource(type) {
   } else if (type === 'imageUrl' || type === 'webPage') {
     const url = prompt(type === 'imageUrl' ? 'Indirizzo dell\'immagine (https://…):' : 'Indirizzo della pagina di overlay (https://…):', 'https://');
     if (!url || !/^https?:\/\/./.test(url)) return;
-    item = makeItem(type, name, { x: 0, y: 0, w: W, h: H }, { url: url.trim() });
+    // Un indirizzo che non finisce con .png/.jpg/… è quasi sempre una pagina web.
+    if (type === 'imageUrl' && !looksLikeImage(url) && confirm('Questo indirizzo sembra una pagina web, non un\'immagine.\n\nVuoi aggiungerlo come «Pagina web (overlay)»? (Annulla = tienilo come immagine)')) {
+      type = 'webPage';
+    }
+    item = makeItem(type, type === 'webPage' ? TYPES.webPage.label : name, { x: 0, y: 0, w: W, h: H }, { url: url.trim() });
   } else if (type === 'volleyScore') {
     item = makeItem(type, name, { x: Math.round(W * 0.03), y: Math.round(H * 0.04) }, { size: Math.round(H / 24) });
   } else if (type === 'color') {
@@ -1117,6 +1122,7 @@ function init() {
   remote = initRemote({
     TYPES, runtimes, state, audio, toast,
     getActiveScene: activeScene, setActiveScene, sceneOf, renderSources, renderProps, save, addItem,
+    restartItem: it => { ensureRuntime(it, { force: true, fresh: false }); renderSources(); renderProps(); save(); },
     getSelectedId: () => selectedId,
     getSport: () => sport,
     getStatus: () => ({ live: liveState, rec: recorder.active }),

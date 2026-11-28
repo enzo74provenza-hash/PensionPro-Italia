@@ -45,7 +45,41 @@ function drawFit(ctx, src, sw, sh, item, fit) {
 
 import { diagnoseRelay } from './relaycheck.js';
 
-export function registerExternalTypes(TYPES, { getSettings }) {
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp)(\?|#|$)/i;
+export const looksLikeImage = url => IMAGE_EXT.test(url || '');
+
+// Spiega perché un'immagine non si carica (le risposte del relay sono leggibili).
+async function explainFailure(s, getSettings) {
+  const pageHint = looksLikeImage(s.url) ? '' : ' Se è l\'indirizzo di una pagina di overlay, usa il pulsante «trasformala in Pagina web» qui sotto.';
+  if (!s.proxy) return 'Il sito non permette di usare l\'immagine direttamente: attiva «Passa dal relay».' + pageHint;
+  const settings = explainFailure.getSettings();
+  const r = relayBases(settings);
+  if (!r) return 'Configura prima il relay (Impostazioni → Diretta).';
+  try {
+    const res = await fetch(`${r.http}/fetch?url=${encodeURIComponent(s.url)}${settings.relayToken ? `&token=${encodeURIComponent(settings.relayToken)}` : ''}`, { cache: 'no-store' });
+    if (res.ok) return 'L\'immagine scaricata dal relay non è valida.' + pageHint;
+    const text = (await res.text()).slice(0, 120);
+    if (res.status === 415) return 'Questo indirizzo è una pagina web, non un\'immagine: usa il pulsante «trasformala in Pagina web» qui sotto.';
+    if (res.status === 401) return 'Token del relay non corretto: riscansiona il QR del relay.';
+    if (res.status === 502) return `Il relay non riesce a raggiungere il sito (${text}). Controlla l'indirizzo.`;
+    return `Il relay ha risposto con errore ${res.status}: ${text}`;
+  } catch {
+    const d = await diagnoseRelay(settings, 'stream');
+    return d.ok ? 'Il relay non ha risposto alla richiesta dell\'immagine: riprova.' : d.message;
+  }
+}
+
+export function registerExternalTypes(TYPES, { getSettings, restartItem }) {
+  // Trasforma una sorgente «Immagine da link» in «Pagina web» mantenendo indirizzo e posizione.
+  explainFailure.getSettings = getSettings;
+  const toWebPage = item => {
+    const url = item.settings.url;
+    item.type = 'webPage';
+    if (item.name.startsWith(TYPES.imageUrl.label)) item.name = item.name.replace(TYPES.imageUrl.label, TYPES.webPage.label);
+    item.settings = { ...TYPES.webPage.defaults(), url };
+    restartItem?.(item);
+  };
+
   TYPES.imageUrl = {
     label: 'Immagine da link', icon: '🔗', desc: 'Overlay PNG/GIF da un indirizzo web, aggiornato da solo',
     keepAspect: true,
@@ -57,6 +91,7 @@ export function registerExternalTypes(TYPES, { getSettings }) {
       { key: 'refresh', label: 'Aggiorna ogni (secondi, 0 = mai)', type: 'number', restart: true },
       { key: 'proxy', label: 'Passa dal relay (per siti che bloccano l\'uso)', type: 'checkbox', restart: true },
       { key: 'fit', label: 'Adattamento', type: 'select', options: [['stretch', 'Estendi al riquadro'], ['contain', 'Adatta (mantiene proporzioni)']] },
+      { type: 'button', label: '🌐 È una pagina web: trasformala in «Pagina web»', action: toWebPage },
     ],
     async create(item) {
       const s = item.settings;
@@ -74,9 +109,7 @@ export function registerExternalTypes(TYPES, { getSettings }) {
         rt.img = await loadCorsImage(build());
       } catch (e) {
         if (e.message !== 'load') throw e;
-        throw new Error(s.proxy
-          ? 'Il relay non riesce a scaricare l\'immagine: controlla indirizzo e relay'
-          : 'Il sito non permette di usare l\'immagine: attiva «Passa dal relay»');
+        throw new Error(await explainFailure(s));
       }
       if (s.refresh > 0) {
         rt.timer = setInterval(async () => {
