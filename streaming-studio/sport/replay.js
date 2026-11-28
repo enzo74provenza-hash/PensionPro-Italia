@@ -43,7 +43,7 @@ export class ReplayBuffer {
       videoBitsPerSecond: this.vb * 1000,
       audioBitsPerSecond: this.ab * 1000,
     });
-    const seg = { rec, chunks: [], start: performance.now(), end: null, type: (rec.mimeType || this.mime || 'video/webm').split(';')[0], blob: null };
+    const seg = { id: `seg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, rec, chunks: [], start: performance.now(), end: null, type: (rec.mimeType || this.mime || 'video/webm').split(';')[0], blob: null };
     rec.ondataavailable = e => { if (e.data.size) seg.chunks.push(e.data); };
     rec.start(500);
     return seg;
@@ -101,7 +101,7 @@ export class ReplayBuffer {
     const age = this._age(seg, now);
     const blob = new Blob(seg.chunks, { type: seg.type });
     const len = Math.min(seconds, age);
-    return [{ blob, from: Math.max(0, age - len), to: age, len }];
+    return [{ blob, from: Math.max(0, age - len), to: age, len, segId: seg.id }];
   }
 }
 
@@ -147,7 +147,8 @@ export class ClipPlayer {
     if (token !== this._token) return;
     // Si usa la durata reale del file (quando il browser la conosce): la clip finisce
     // sull'ultimo fotogramma disponibile e dura esattamente quanto richiesto.
-    if (isFinite(el.duration) && el.duration > 0) {
+    // (non per le clip dell'archivio, che hanno già posizioni assolute nel file)
+    if (!p.abs && isFinite(el.duration) && el.duration > 0) {
       const len = p.len ?? (p.to - p.from);
       p = { ...p, to: el.duration, from: Math.max(0, el.duration - len) };
     }

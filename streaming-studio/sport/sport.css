@@ -5,6 +5,11 @@
 .replay-btn { background: #3a2a10; color: #ffd27a; font-size: 18px; }
 .replay-btn.active { background: var(--accent); color: #fff; }
 .hl-list { max-height: 220px; flex: none; }
+.archive-dlg { width: min(760px, calc(100vw - 24px)); }
+.archive-preview { width: 100%; max-height: 40vh; background: #000; border-radius: 10px; }
+.archive-body { display: flex; flex-direction: column; gap: 10px; max-height: 45vh; overflow: auto; }
+.archive-match .list { max-height: none; }
+.archive-match .name { cursor: pointer; }
 .hl-list li { min-height: 40px; }
 .hl-list li button:disabled { opacity: .35; }
 

@@ -5,6 +5,8 @@ import { ReplayBuffer, ClipPlayer, drawContain, renderClips } from './replay.js'
 import { VolleyStore, VolleyPanel } from './volley-ui.js';
 import { fmtTime } from './volley-model.js';
 import { drawLogo, drawScoreBar, drawResultCard, drawLineupCard, getLogo } from './graphics.js';
+import { saveHighlight } from './archive.js';
+import { openArchive } from './archive-ui.js';
 
 const PREFS_KEY = 'studioLive.sport.v1';
 
@@ -177,6 +179,16 @@ export function initSport(ctx) {
       h.parts = await buffer.clipFresh(total);
       h.pending = false;
       renderCard();
+      // Salvataggio permanente nell'archivio (resta anche chiudendo l'app).
+      try {
+        const m = store.match;
+        await saveHighlight(h, h.parts[0], { id: m.id, title: m.title || `${m.home.name} – ${m.away.name}`, date: m.created });
+        h.saved = true;
+      } catch (err) {
+        h.saveError = true;
+        ctx.toast('Highlight non salvato nell\'archivio: ' + (err?.message || err), 'error');
+      }
+      renderCard();
     }, prefs.postRoll * 1000);
     if (!auto) ctx.toast(`★ Highlight: ${label}`, 'ok');
   }
@@ -208,12 +220,24 @@ export function initSport(ctx) {
   function renderCard() {
     const hl = highlights.map(h => el('li', {},
       el('span', { class: 'ico' }, h.auto ? '⚡' : '★'),
-      el('span', { class: 'name' }, h.label, el('div', { class: 'muted small' }, `min ${fmtTime(h.vt)}${h.pending ? ' · in salvataggio…' : ''}`)),
+      el('span', { class: 'name' }, h.label, el('div', { class: 'muted small' }, `min ${fmtTime(h.vt)}${h.pending ? ' · in salvataggio…' : h.saved ? ' · 📁 archiviato' : h.saveError ? ' · ⚠ non archiviato' : ''}`)),
       el('button', { title: 'Manda in onda', disabled: !h.parts, onclick: () => playReplay(0, h.parts) }, '▶'),
       el('button', { title: 'Scarica', disabled: !h.parts, onclick: () => exportClips([h], `highlight-${fmtTime(h.vt).replace(/:/g, '-')}`) }, '⬇'),
       el('button', { title: 'Elimina', onclick: () => { highlights.splice(highlights.indexOf(h), 1); renderCard(); } }, '✕')));
     card.replaceChildren(...[
       el('div', { class: 'card-head' }, el('h2', {}, 'Replay e highlights'),
+        el('button', { class: 'small-btn', title: 'Highlight salvati di tutte le partite', onclick: () => openArchive({
+          toast: ctx.toast,
+          saveBlob: ctx.saveBlob,
+          playOnAir: parts => playReplay(0, parts),
+          render: (clips, onStatus) => {
+            const s = ctx.getSettings();
+            const [W, H] = s.resolution.split('x').map(Number);
+            ctx.audio.ensure();
+            return renderClips(clips, { width: W, height: H, fps: Number(s.fps) || 30, videoBitrate: Math.max(3000, Number(s.videoBitrate)), audioCtx: ctx.audio.ctx,
+              onProgress: (i, n) => onStatus(i < n ? `Elaborazione ${i + 1} di ${n}…` : '') });
+          },
+        }) }, '📁 Archivio'),
         el('button', { class: 'small-btn' + (buffer.active ? ' on' : ''), onclick: () => (buffer.active ? stopBuffer() : startBuffer()) }, buffer.active ? '● Buffer attivo' : 'Attiva buffer')),
       player.active
         ? el('button', { class: 'big-btn replay-btn active', onclick: stopReplay }, '■ Torna al live')
