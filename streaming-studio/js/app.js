@@ -1,0 +1,924 @@
+// Studio Live — regia di streaming per tablet nel browser.
+import { TYPES, typeFields } from './sources.js';
+import { Compositor } from './compositor.js';
+import { AudioEngine } from './audio.js';
+import { Editor } from './editor.js';
+import { Recorder, WhipPublisher, RelayPublisher, WakeLock } from './output.js';
+import { capabilities, listDevices, fileToDataURL, shrinkImage } from './media.js';
+
+const $ = sel => document.querySelector(sel);
+const uid = () => Math.random().toString(36).slice(2, 10);
+const STORAGE_KEY = 'studioLive.v1';
+
+const RTMP_PRESETS = {
+  youtube: 'rtmp://a.rtmp.youtube.com/live2',
+  twitch: 'rtmp://live.twitch.tv/app',
+  facebook: 'rtmps://live-api-s.facebook.com:443/rtmp',
+};
+const WHIP_PRESETS = {
+  twitch: 'https://g.webrtc.live-video.net:4443/v2/offer',
+};
+
+const DEFAULT_SETTINGS = {
+  resolution: '1280x720', fps: 30, videoBitrate: 2500, audioBitrate: 128,
+  streamMode: 'whip', whipPreset: 'custom', whipUrl: '', whipToken: '',
+  relayUrl: '', relayToken: '', rtmpPreset: 'youtube', rtmpUrl: RTMP_PRESETS.youtube, streamKey: '',
+  micDeviceId: '', echoCancellation: false, noiseSuppression: true, autoGainControl: false, monitor: false,
+  micEnabled: true, micVolume: 1, micMuted: false,
+  transition: 'fade', transitionDur: 400,
+};
+
+// ---------------------------------------------------------------- stato
+
+function makeItem(type, name, geom, settings = {}) {
+  return {
+    id: uid(), type, name, visible: true, locked: false, opacity: 1,
+    x: 0, y: 0, w: 320, h: 180, ...geom,
+    settings: { ...TYPES[type].defaults(), ...settings },
+    audio: { volume: 1, muted: false },
+  };
+}
+
+function defaultScenes(W, H) {
+  const s1 = {
+    id: uid(), name: 'Inizio',
+    items: [
+      makeItem('color', 'Sfondo', { x: 0, y: 0, w: W, h: H }, { gradient: true }),
+      makeItem('text', 'Titolo', { x: Math.round(W * 0.08), y: Math.round(H * 0.38) }, { text: 'La diretta inizia a breve', size: Math.round(H / 11) }),
+      makeItem('text', 'Orologio', { x: Math.round(W * 0.08), y: Math.round(H * 0.55) }, { text: '{ora}', size: Math.round(H / 18), bold: false, color: '#c9d3ff' }),
+    ],
+  };
+  const s2 = {
+    id: uid(), name: 'In diretta',
+    items: [makeItem('color', 'Sfondo', { x: 0, y: 0, w: W, h: H }, { color: '#000000' })],
+  };
+  return [s1, s2];
+}
+
+function loadState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (raw?.scenes?.length) {
+      raw.settings = { ...DEFAULT_SETTINGS, ...raw.settings };
+      return raw;
+    }
+  } catch { /* stato corrotto: si riparte da zero */ }
+  const settings = { ...DEFAULT_SETTINGS };
+  const [W, H] = settings.resolution.split('x').map(Number);
+  const scenes = defaultScenes(W, H);
+  return { settings, scenes, activeSceneId: scenes[0].id };
+}
+
+const state = loadState();
+let selectedId = null;
+let saveTimer = null;
+
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state, (k, v) => (k.startsWith('_') ? undefined : v)));
+    } catch (e) {
+      toast('Spazio di salvataggio esaurito: usa immagini più piccole.', 'error');
+    }
+  }, 300);
+}
+
+const dims = () => state.settings.resolution.split('x').map(Number);
+const activeScene = () => state.scenes.find(s => s.id === state.activeSceneId) || state.scenes[0];
+const selectedItem = () => activeScene()?.items.find(i => i.id === selectedId) || null;
+const sceneOf = itemId => state.scenes.find(s => s.items.some(i => i.id === itemId));
+
+// ---------------------------------------------------------------- motori
+
+const programCanvas = $('#program');
+const runtimes = new Map();
+const files = new Map(); // itemId -> File (per i video locali)
+const audio = new AudioEngine();
+const compositor = new Compositor(programCanvas, runtimes);
+const recorder = new Recorder();
+const wakeLock = new WakeLock();
+let publisher = null;
+let liveState = 'off';
+let liveSince = 0;
+let recSince = 0;
+let micStream = null;
+let outStream = null;
+let outFps = 0;
+
+function getOutStream() {
+  const fps = Number(state.settings.fps);
+  if (!outStream || outFps !== fps) {
+    const v = programCanvas.captureStream(fps).getVideoTracks()[0];
+    outStream = new MediaStream([v, audio.track]);
+    outFps = fps;
+  }
+  return outStream;
+}
+
+// ---------------------------------------------------------------- runtime sorgenti
+
+async function ensureRuntime(item, { force = false, fresh = false } = {}) {
+  const type = TYPES[item.type];
+  if (!type) return;
+  if (runtimes.has(item.id) && !force) return;
+  releaseRuntime(item.id);
+  if (type.needsGesture && !force) {
+    runtimes.set(item.id, { error: 'Tocca "Avvia condivisione" nelle proprietà', release() {} });
+    return;
+  }
+  const placeholder = { loading: true, release() {} };
+  runtimes.set(item.id, placeholder);
+  renderSources();
+  try {
+    const rt = await type.create(item, { audio, files });
+    if (runtimes.get(item.id) !== placeholder) { rt.release(); return; }
+    rt.onerror = () => { renderSources(); if (selectedId === item.id) renderProps(); };
+    runtimes.set(item.id, rt);
+    if (rt.audioChannel) audio.setActive(item.id, sceneOf(item.id)?.id === state.activeSceneId, 0);
+    if (fresh && type.size) await fitNatural(item, type, rt);
+  } catch (err) {
+    if (runtimes.get(item.id) !== placeholder) return;
+    let msg = err?.message || String(err);
+    if (err?.name === 'NotAllowedError') msg = 'Permesso negato: consentilo nelle impostazioni del browser';
+    if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') msg = 'Dispositivo non trovato';
+    runtimes.set(item.id, { error: msg, release() {} });
+  }
+  renderSources();
+  renderMixer();
+  if (selectedId === item.id) renderProps();
+}
+
+async function fitNatural(item, type, rt) {
+  let [w, h] = type.size(rt);
+  if ((!w || !h) && rt.el instanceof HTMLVideoElement) {
+    await new Promise(r => { rt.el.addEventListener('loadedmetadata', r, { once: true }); setTimeout(r, 3000); });
+    [w, h] = type.size(rt);
+  }
+  if (!w || !h) return;
+  const [W, H] = dims();
+  const k = item.type === 'image' ? Math.min(W / w, H / h, 1) : Math.min(W / w, H / h);
+  item.w = Math.round(w * k);
+  item.h = Math.round(h * k);
+  item.x = Math.round((W - item.w) / 2);
+  item.y = Math.round((H - item.h) / 2);
+  save();
+}
+
+function releaseRuntime(id) {
+  const rt = runtimes.get(id);
+  if (rt) { try { rt.release?.(); } catch { /* ignora */ } runtimes.delete(id); }
+  audio.remove(id);
+}
+
+// ---------------------------------------------------------------- scene
+
+function setActiveScene(id) {
+  const scene = state.scenes.find(s => s.id === id);
+  if (!scene) return;
+  state.activeSceneId = id;
+  const type = $('#transitionType').value;
+  const duration = Number($('#transitionDur').value);
+  compositor.setScene(scene, { type, duration });
+  for (const s of state.scenes) {
+    for (const it of s.items) audio.setActive(it.id, s.id === id, type === 'cut' ? 0.01 : duration / 1000);
+  }
+  if (!scene.items.some(i => i.id === selectedId)) selectedId = null;
+  renderScenes(); renderSources(); renderProps(); renderMixer();
+  save();
+}
+
+function addScene() {
+  const name = prompt('Nome della nuova scena:', `Scena ${state.scenes.length + 1}`);
+  if (!name) return;
+  const scene = { id: uid(), name, items: [] };
+  state.scenes.push(scene);
+  setActiveScene(scene.id);
+}
+
+function cloneItem(it) {
+  const copy = JSON.parse(JSON.stringify(it, (k, v) => (k.startsWith('_') ? undefined : v)));
+  copy.id = uid();
+  if (files.has(it.id)) files.set(copy.id, files.get(it.id));
+  return copy;
+}
+
+function duplicateScene() {
+  const src = activeScene();
+  const scene = { id: uid(), name: `${src.name} (copia)`, items: src.items.map(cloneItem) };
+  state.scenes.splice(state.scenes.indexOf(src) + 1, 0, scene);
+  scene.items.forEach(it => ensureRuntime(it));
+  setActiveScene(scene.id);
+}
+
+function renameScene() {
+  const s = activeScene();
+  const name = prompt('Nuovo nome della scena:', s.name);
+  if (name) { s.name = name; renderScenes(); save(); }
+}
+
+function deleteScene() {
+  if (state.scenes.length <= 1) return toast('Serve almeno una scena.');
+  const s = activeScene();
+  if (!confirm(`Eliminare la scena "${s.name}"?`)) return;
+  s.items.forEach(it => releaseRuntime(it.id));
+  const idx = state.scenes.indexOf(s);
+  state.scenes.splice(idx, 1);
+  setActiveScene(state.scenes[Math.max(0, idx - 1)].id);
+}
+
+// ---------------------------------------------------------------- sorgenti
+
+const filePicker = $('#filePicker');
+function pickFile(accept) {
+  return new Promise(resolve => {
+    filePicker.accept = accept;
+    filePicker.value = '';
+    filePicker.onchange = () => resolve(filePicker.files[0] || null);
+    filePicker.click();
+  });
+}
+
+async function addSource(type) {
+  const def = TYPES[type];
+  const [W, H] = dims();
+  const scene = activeScene();
+  const count = scene.items.filter(i => i.type === type).length;
+  const name = def.label + (count ? ` ${count + 1}` : '');
+  let item;
+
+  if (type === 'image' || type === 'video') {
+    const file = await pickFile(def.file);
+    if (!file) return;
+    if (type === 'image') {
+      const src = await shrinkImage(await fileToDataURL(file));
+      item = makeItem(type, file.name.replace(/\.\w+$/, '') || name, { x: 0, y: 0, w: W, h: H }, { src });
+    } else {
+      item = makeItem(type, file.name.replace(/\.\w+$/, '') || name, { x: 0, y: 0, w: W, h: H }, { fileName: file.name });
+      files.set(item.id, file);
+    }
+  } else if (type === 'text') {
+    item = makeItem(type, name, { x: Math.round(W * 0.05), y: Math.round(H * 0.8) }, { size: Math.round(H / 14), bgOn: true, bg: '#c0262d' });
+  } else if (type === 'color') {
+    item = makeItem(type, name, { x: 0, y: Math.round(H * 0.82), w: W, h: Math.round(H * 0.18) }, { color: '#101522' });
+  } else {
+    item = makeItem(type, name, { x: 0, y: 0, w: W, h: H });
+  }
+
+  scene.items.push(item);
+  selectedId = item.id;
+  renderSources(); renderProps();
+  save();
+  await ensureRuntime(item, { force: true, fresh: type !== 'camera' && type !== 'color' && type !== 'text' });
+}
+
+function moveItem(dir) {
+  const scene = activeScene();
+  const i = scene.items.findIndex(it => it.id === selectedId);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= scene.items.length) return;
+  [scene.items[i], scene.items[j]] = [scene.items[j], scene.items[i]];
+  renderSources(); save();
+}
+
+function duplicateItem() {
+  const it = selectedItem();
+  if (!it) return;
+  const copy = cloneItem(it);
+  copy.name += ' (copia)';
+  copy.x += 30; copy.y += 30;
+  const scene = activeScene();
+  scene.items.splice(scene.items.indexOf(it) + 1, 0, copy);
+  selectedId = copy.id;
+  ensureRuntime(copy, { force: TYPES[copy.type].needsGesture });
+  renderSources(); renderProps(); save();
+}
+
+function deleteItem() {
+  const it = selectedItem();
+  if (!it) return;
+  const scene = activeScene();
+  scene.items.splice(scene.items.indexOf(it), 1);
+  releaseRuntime(it.id);
+  files.delete(it.id);
+  selectedId = null;
+  renderSources(); renderProps(); renderMixer(); save();
+}
+
+function select(id) {
+  selectedId = id;
+  renderSources(); renderProps();
+}
+
+// ---------------------------------------------------------------- rendering UI
+
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children) if (c != null) e.append(c);
+  return e;
+}
+
+function renderScenes() {
+  const ul = $('#sceneList');
+  ul.replaceChildren(...state.scenes.map((s, idx) => el('li', {
+    class: s.id === state.activeSceneId ? 'active program' : '',
+    onclick: () => setActiveScene(s.id),
+  }, el('span', { class: 'ico' }, String(idx + 1)), el('span', { class: 'name' }, s.name))));
+}
+
+function renderSources() {
+  const scene = activeScene();
+  const ul = $('#sourceList');
+  const items = [...scene.items].reverse(); // in alto = davanti, come in OBS
+  if (!items.length) {
+    ul.replaceChildren(el('li', { class: 'muted', onclick: () => $('#addSourceDlg').showModal() }, 'Nessuna sorgente: tocca ＋ per aggiungerne una'));
+    return;
+  }
+  ul.replaceChildren(...items.map(it => {
+    const rt = runtimes.get(it.id);
+    return el('li', { class: it.id === selectedId ? 'active' : '', onclick: () => select(it.id) },
+      el('span', { class: 'ico' }, TYPES[it.type]?.icon || '?'),
+      el('span', { class: 'name' }, it.name, rt?.error ? el('div', { class: 'err' }, rt.error) : rt?.loading ? el('div', { class: 'muted small' }, 'avvio…') : null),
+      el('button', {
+        class: it.visible ? 'on' : '', title: 'Visibile',
+        onclick: e => { e.stopPropagation(); it.visible = !it.visible; renderSources(); save(); },
+      }, it.visible ? '👁' : '◌'),
+      el('button', {
+        class: it.locked ? 'on' : '', title: 'Blocca',
+        onclick: e => { e.stopPropagation(); it.locked = !it.locked; renderSources(); save(); },
+      }, it.locked ? '🔒' : '🔓'),
+    );
+  }));
+}
+
+function field(label, input) {
+  return el('label', {}, label, input);
+}
+
+async function renderProps() {
+  const box = $('#props');
+  const it = selectedItem();
+  if (!it) { box.replaceChildren(el('p', { class: 'muted' }, 'Seleziona una sorgente dall\'elenco o toccala sull\'anteprima.')); return; }
+  const type = TYPES[it.type];
+  const rt = runtimes.get(it.id);
+  const [W, H] = dims();
+  const nodes = [];
+
+  if (rt?.error) nodes.push(el('div', { class: 'warn' }, '⚠ ' + rt.error));
+
+  nodes.push(field('Nome', el('input', {
+    type: 'text', value: it.name,
+    onchange: e => { it.name = e.target.value || it.name; audio.rename(it.id, it.name); renderSources(); renderMixer(); save(); },
+  })));
+
+  const num = (key) => el('input', {
+    type: 'number', value: Math.round(it[key]), step: 1, 'data-geom': key,
+    onchange: e => { it[key] = Number(e.target.value) || 0; save(); },
+  });
+  nodes.push(el('div', { class: 'grid2' }, field('X', num('x')), field('Y', num('y'))));
+  if (!type.autoSize) nodes.push(el('div', { class: 'grid2' }, field('Larghezza', num('w')), field('Altezza', num('h'))));
+  nodes.push(field(`Opacità (${Math.round(it.opacity * 100)}%)`, el('input', {
+    type: 'range', min: 0, max: 1, step: 0.01, value: it.opacity,
+    oninput: e => { it.opacity = Number(e.target.value); e.target.parentElement.firstChild.textContent = `Opacità (${Math.round(it.opacity * 100)}%)`; save(); },
+  })));
+  nodes.push(el('div', { class: 'row' },
+    type.autoSize ? null : el('button', { class: 'small-btn', onclick: () => {
+      it.x = 0; it.y = 0; it.w = W; it.h = H;
+      renderProps(); save();
+    } }, 'Schermo intero'),
+    el('button', { class: 'small-btn', onclick: () => { it.x = Math.round((W - it.w) / 2); it.y = Math.round((H - it.h) / 2); renderProps(); save(); } }, 'Centra'),
+  ));
+  nodes.push(el('div', { class: 'sep' }));
+
+  for (const f of typeFields(it.type)) {
+    const s = it.settings;
+    const apply = (val) => {
+      s[f.key] = val;
+      save();
+      if (f.restart) ensureRuntime(it, { force: true });
+    };
+    if (f.type === 'checkbox') {
+      nodes.push(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !!s[f.key], onchange: e => apply(e.target.checked) }), f.label));
+    } else if (f.type === 'select') {
+      const sel = el('select', { onchange: e => apply(e.target.value) },
+        ...f.options.map(([v, l]) => el('option', { value: v, selected: String(s[f.key]) === v }, l)));
+      nodes.push(field(f.label, sel));
+    } else if (f.type === 'range') {
+      const lab = el('label', {}, `${f.label}: ${s[f.key]}`);
+      lab.append(el('input', {
+        type: 'range', min: f.min, max: f.max, step: f.step, value: s[f.key],
+        oninput: e => { s[f.key] = Number(e.target.value); lab.firstChild.textContent = `${f.label}: ${s[f.key]}`; save(); },
+      }));
+      nodes.push(lab);
+    } else if (f.type === 'color') {
+      nodes.push(field(f.label, el('input', { type: 'color', value: s[f.key], oninput: e => { s[f.key] = e.target.value; save(); } })));
+    } else if (f.type === 'textarea') {
+      nodes.push(field(f.label, el('textarea', { oninput: e => { s[f.key] = e.target.value; save(); } }, s[f.key])));
+    } else if (f.type === 'device') {
+      const sel = el('select', { onchange: e => apply(e.target.value) }, el('option', { value: '' }, 'Predefinito (secondo lato)'));
+      nodes.push(field(f.label, sel));
+      listDevices(f.kind).then(devs => {
+        for (const d of devs) sel.append(el('option', { value: d.deviceId, selected: d.deviceId === s[f.key] }, d.label));
+      });
+    } else if (f.type === 'flip') {
+      nodes.push(el('button', { class: 'small-btn', onclick: () => {
+        s.deviceId = '';
+        s.facingMode = s.facingMode === 'user' ? 'environment' : 'user';
+        save(); renderProps();
+        ensureRuntime(it, { force: true });
+      } }, `🔄 Usa fotocamera ${s.facingMode === 'user' ? 'posteriore' : 'anteriore'}`));
+    } else if (f.type === 'restart') {
+      nodes.push(el('button', { class: 'small-btn primary', onclick: () => ensureRuntime(it, { force: true }) }, f.label));
+    } else if (f.type === 'file') {
+      nodes.push(el('button', { class: 'small-btn', onclick: async () => {
+        const file = await pickFile(type.file);
+        if (!file) return;
+        if (it.type === 'image') it.settings.src = await shrinkImage(await fileToDataURL(file));
+        else { files.set(it.id, file); it.settings.fileName = file.name; }
+        save();
+        await ensureRuntime(it, { force: true, fresh: true });
+      } }, f.label));
+    } else if (f.type === 'playback' && rt?.el) {
+      nodes.push(el('div', { class: 'row' },
+        el('button', { class: 'small-btn', onclick: () => rt.el.play() }, '▶ Riproduci'),
+        el('button', { class: 'small-btn', onclick: () => rt.el.pause() }, '⏸ Pausa'),
+        el('button', { class: 'small-btn', onclick: () => { rt.el.currentTime = 0; rt.el.play(); } }, '⏮ Da capo'),
+      ));
+    }
+  }
+  box.replaceChildren(...nodes);
+}
+
+// Aggiorna solo i campi geometrici durante il trascinamento (senza ricostruire il pannello).
+function refreshGeomFields() {
+  const it = selectedItem();
+  if (!it) return;
+  for (const input of document.querySelectorAll('#props [data-geom]')) {
+    if (document.activeElement !== input) input.value = Math.round(it[input.dataset.geom]);
+  }
+}
+
+// ---------------------------------------------------------------- mixer
+
+const meterEls = new Map();
+
+function renderMixer() {
+  const box = $('#mixer');
+  meterEls.clear();
+  const scene = activeScene();
+  const rows = [];
+  const channels = [...audio.channels.values()].filter(ch => ch.id === 'mic' || scene.items.some(i => i.id === ch.id));
+  for (const ch of channels) {
+    const item = scene.items.find(i => i.id === ch.id);
+    const conf = item ? item.audio : { get volume() { return state.settings.micVolume; }, get muted() { return state.settings.micMuted; } };
+    const fill = el('div', { class: 'fill' });
+    const volLabel = el('span', { class: 'vol' }, `${Math.round(ch.volume * 100)}%`);
+    const muteBtn = el('button', { class: 'mute' + (ch.muted ? ' muted' : ''), title: 'Muto' }, ch.muted ? '🔇' : '🔊');
+    muteBtn.onclick = () => {
+      const m = !ch.muted;
+      audio.setMuted(ch.id, m);
+      if (item) item.audio.muted = m; else state.settings.micMuted = m;
+      muteBtn.className = 'mute' + (m ? ' muted' : '');
+      muteBtn.textContent = m ? '🔇' : '🔊';
+      save();
+    };
+    const slider = el('input', { type: 'range', min: 0, max: 1.5, step: 0.01, value: conf.volume ?? 1 });
+    slider.oninput = () => {
+      const v = Number(slider.value);
+      audio.setVolume(ch.id, v);
+      if (item) item.audio.volume = v; else state.settings.micVolume = v;
+      volLabel.textContent = `${Math.round(v * 100)}%`;
+      save();
+    };
+    meterEls.set(ch.id, { fill, ch });
+    rows.push(el('div', { class: 'channel' },
+      el('span', { class: 'ch-name' }, ch.name),
+      el('div', { class: 'ch-body' }, el('div', { class: 'meter' }, fill), slider),
+      volLabel, muteBtn));
+  }
+  // Uscita master
+  const mfill = el('div', { class: 'fill' });
+  meterEls.set('__master', { fill: mfill });
+  rows.push(el('div', { class: 'channel' },
+    el('span', { class: 'ch-name muted' }, 'Uscita'),
+    el('div', { class: 'ch-body' }, el('div', { class: 'meter' }, mfill)),
+    el('span'), el('span')));
+  if (!channels.length) rows.unshift(el('p', { class: 'muted small' }, 'Nessuna sorgente audio. Attiva il microfono o aggiungi un video.'));
+  box.replaceChildren(...rows);
+  $('#btnMic').textContent = micStream ? '🎙 Disattiva microfono' : '🎙 Attiva microfono';
+  $('#btnMic').classList.toggle('on', !!micStream);
+}
+
+function updateMeters() {
+  for (const [id, { fill, ch }] of meterEls) {
+    const db = id === '__master' ? audio.level(audio.masterAnalyser) : audio.level(ch.analyser, ch.buf);
+    const pct = Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+    fill.style.width = pct + '%';
+    fill.parentElement.style.setProperty('--meter-w', fill.parentElement.clientWidth + 'px');
+  }
+}
+
+async function startMic() {
+  const s = state.settings;
+  try {
+    await audio.resume();
+    const constraints = {
+      audio: {
+        echoCancellation: s.echoCancellation, noiseSuppression: s.noiseSuppression, autoGainControl: s.autoGainControl,
+        channelCount: { ideal: 2 },
+        ...(s.micDeviceId ? { deviceId: { exact: s.micDeviceId } } : {}),
+      },
+    };
+    stopMic(false);
+    micStream = await navigator.mediaDevices.getUserMedia(constraints);
+    audio.addStream('mic', 'Microfono', micStream, { volume: s.micVolume, muted: s.micMuted });
+    s.micEnabled = true;
+  } catch (err) {
+    toast('Microfono non disponibile: ' + (err.name === 'NotAllowedError' ? 'permesso negato' : err.message), 'error');
+  }
+  renderMixer(); save();
+}
+
+function stopMic(persist = true) {
+  if (micStream) micStream.getTracks().forEach(t => t.stop());
+  micStream = null;
+  audio.remove('mic');
+  if (persist) { state.settings.micEnabled = false; save(); renderMixer(); }
+}
+
+// ---------------------------------------------------------------- uscite
+
+function setLive(st) {
+  liveState = st;
+  const badge = $('#liveBadge');
+  const btn = $('#btnStream');
+  badge.className = 'badge' + (st === 'live' ? ' live' : st === 'connecting' ? ' connecting' : '');
+  badge.textContent = st === 'live' ? 'IN DIRETTA' : st === 'connecting' ? 'CONNESSIONE…' : 'OFFLINE';
+  btn.classList.toggle('active', st !== 'off');
+  btn.textContent = st === 'off' ? '▶ Avvia diretta' : st === 'connecting' ? '… Annulla' : '■ Ferma diretta';
+  if (st === 'live' && !liveSince) liveSince = Date.now();
+  if (st === 'off') liveSince = 0;
+  updateWakeLock();
+}
+
+function updateWakeLock() {
+  if (liveState !== 'off' || recorder.active) wakeLock.acquire(); else wakeLock.release();
+}
+
+async function startStream() {
+  const s = state.settings;
+  if (!capabilities.captureStream) return toast('Il browser non supporta la cattura del canvas.', 'error');
+  await audio.resume();
+  setLive('connecting');
+  const opts = {
+    videoBitrate: Number(s.videoBitrate), audioBitrate: Number(s.audioBitrate), fps: Number(s.fps),
+  };
+  try {
+    if (s.streamMode === 'whip') {
+      if (!capabilities.webrtc) throw new Error('WebRTC non disponibile in questo browser.');
+      const pub = new WhipPublisher();
+      publisher = pub;
+      await pub.start(getOutStream(), {
+        ...opts, url: s.whipUrl, token: s.whipToken,
+        onState: st => {
+          if (publisher !== pub) return;
+          if (st === 'connected') setLive('live');
+          else if (st === 'disconnected') setLive('connecting');
+          else if (st === 'failed') { toast('Connessione WHIP persa.', 'error'); stopStream(); }
+        },
+      });
+      if (publisher !== pub) return; // annullata nel frattempo
+      if (pub.pc?.connectionState === 'connected') setLive('live');
+    } else {
+      if (!capabilities.mediaRecorder) throw new Error('MediaRecorder non disponibile in questo browser.');
+      const pub = new RelayPublisher();
+      publisher = pub;
+      await pub.start(getOutStream(), {
+        ...opts, relayUrl: s.relayUrl, relayToken: s.relayToken, rtmpUrl: s.rtmpUrl, streamKey: s.streamKey,
+        onState: (st, msg) => {
+          if (publisher !== pub) return;
+          if (st === 'failed') { toast('Relay: ' + msg, 'error'); stopStream(); }
+          else if (st === 'closed') { toast('Il relay ha chiuso la connessione' + (msg ? `: ${msg}` : '.'), 'error'); stopStream(); }
+        },
+      });
+      if (publisher !== pub) return;
+      setLive('live');
+    }
+    toast('Sei in diretta!', 'ok');
+  } catch (err) {
+    publisher?.stop();
+    publisher = null;
+    setLive('off');
+    toast(err.message || String(err), 'error');
+  }
+}
+
+function stopStream() {
+  publisher?.stop();
+  publisher = null;
+  setLive('off');
+}
+
+async function toggleRecord() {
+  const btn = $('#btnRecord');
+  if (recorder.active) {
+    btn.disabled = true;
+    const blob = await recorder.stop();
+    btn.disabled = false;
+    recSince = 0;
+    btn.classList.remove('active');
+    btn.textContent = '● Avvia registrazione';
+    $('#recBadge').classList.add('hidden');
+    updateWakeLock();
+    if (blob) saveBlob(blob, `studio-live-${stamp()}.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`, true);
+    return;
+  }
+  if (!capabilities.mediaRecorder) return toast('Registrazione non supportata da questo browser.', 'error');
+  await audio.resume();
+  try {
+    recorder.start(getOutStream(), { videoBitrate: Number(state.settings.videoBitrate), audioBitrate: Number(state.settings.audioBitrate) });
+  } catch (err) {
+    return toast('Impossibile registrare: ' + err.message, 'error');
+  }
+  recSince = Date.now();
+  btn.classList.add('active');
+  btn.textContent = '■ Ferma registrazione';
+  const b = $('#recBadge');
+  b.classList.remove('hidden');
+  b.className = 'badge rec';
+  updateWakeLock();
+}
+
+function stamp() {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+function saveBlob(blob, name, offerShare = false) {
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  const file = new File([blob], name, { type: blob.type });
+  if (offerShare && navigator.canShare?.({ files: [file] })) {
+    toast(`Salvato ${name} (${(blob.size / 1048576).toFixed(1)} MB)`, 'ok', {
+      label: 'Condividi / Salva in Foto',
+      action: () => navigator.share({ files: [file], title: name }).catch(() => {}),
+    });
+  } else {
+    toast(`Salvato ${name} (${(blob.size / 1048576).toFixed(1)} MB)`, 'ok');
+  }
+}
+
+function snapshot() {
+  programCanvas.toBlob(b => b && saveBlob(b, `istantanea-${stamp()}.png`), 'image/png');
+}
+
+// ---------------------------------------------------------------- impostazioni
+
+const settingsDlg = $('#settingsDlg');
+const form = $('#settingsForm');
+
+function showMode() {
+  const mode = form.streamMode.value;
+  form.querySelectorAll('[data-mode]').forEach(d => d.classList.toggle('hidden', d.dataset.mode !== mode));
+}
+
+async function openSettings(tab = 'tab-stream') {
+  const s = state.settings;
+  for (const [k, v] of Object.entries(s)) {
+    const input = form.elements[k];
+    if (!input || input instanceof RadioNodeList) continue;
+    if (input.type === 'checkbox') input.checked = !!v; else input.value = v;
+  }
+  const micSel = form.micDeviceId;
+  micSel.replaceChildren(el('option', { value: '' }, 'Predefinito'));
+  for (const d of await listDevices('audioinput')) micSel.append(el('option', { value: d.deviceId, selected: d.deviceId === s.micDeviceId }, d.label));
+  showMode();
+  switchTab(tab);
+  const busy = liveState !== 'off' || recorder.active;
+  form.resolution.disabled = busy;
+  form.fps.disabled = busy;
+  settingsDlg.showModal();
+}
+
+function switchTab(id) {
+  form.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === id));
+  form.querySelectorAll('.tab-page').forEach(p => p.classList.toggle('active', p.id === id));
+}
+
+function applySettings() {
+  const s = state.settings;
+  const old = { ...s };
+  for (const k of Object.keys(DEFAULT_SETTINGS)) {
+    const input = form.elements[k];
+    if (!input || input.disabled) continue;
+    if (input.type === 'checkbox') s[k] = input.checked;
+    else if (input.type === 'number') s[k] = Number(input.value) || DEFAULT_SETTINGS[k];
+    else s[k] = input.value;
+  }
+  s.fps = Number(s.fps);
+  if (s.resolution !== old.resolution) applyResolution(old.resolution, s.resolution);
+  if (s.fps !== old.fps) compositor.fps = s.fps;
+  audio.setMonitor(s.monitor);
+  const micChanged = ['micDeviceId', 'echoCancellation', 'noiseSuppression', 'autoGainControl'].some(k => s[k] !== old[k]);
+  if (micChanged && micStream) startMic();
+  updateOutputInfo();
+  save();
+  toast('Impostazioni salvate', 'ok');
+}
+
+function applyResolution(from, to) {
+  const [W0, H0] = from.split('x').map(Number);
+  const [W, H] = to.split('x').map(Number);
+  const kx = W / W0, ky = H / H0, k = Math.min(kx, ky);
+  for (const scene of state.scenes) {
+    for (const it of scene.items) {
+      const fullscreen = it.x === 0 && it.y === 0 && it.w === W0 && it.h === H0;
+      if (fullscreen) { it.w = W; it.h = H; continue; }
+      it.x = Math.round(it.x * kx);
+      it.y = Math.round(it.y * ky);
+      if (TYPES[it.type].autoSize) it.settings.size = Math.round(it.settings.size * k);
+      else if (TYPES[it.type].keepAspect) { it.w = Math.round(it.w * k); it.h = Math.round(it.h * k); }
+      else { it.w = Math.round(it.w * kx); it.h = Math.round(it.h * ky); }
+    }
+  }
+  compositor.setSize(W, H);
+  layoutPreview();
+}
+
+function updateOutputInfo() {
+  const s = state.settings;
+  let dest;
+  try {
+    dest = s.streamMode === 'whip'
+      ? (s.whipUrl ? new URL(s.whipUrl).host : 'WHIP non configurato')
+      : (s.rtmpUrl ? s.rtmpUrl.replace(/^rtmps?:\/\//, '').split('/')[0] + ' via relay' : 'RTMP non configurato');
+  } catch { dest = 'URL non valido'; }
+  $('#outputInfo').textContent = `${s.resolution} · ${s.fps} fps · ${s.videoBitrate} kbps → ${dest}`;
+}
+
+// ---------------------------------------------------------------- vari
+
+function toast(msg, kind = '', action) {
+  const t = el('div', { class: 'toast ' + kind }, msg);
+  if (action) {
+    t.style.pointerEvents = 'auto';
+    t.append(' ', el('button', { class: 'small-btn', onclick: () => { action.action(); t.remove(); } }, action.label));
+  }
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), action ? 12000 : kind === 'error' ? 7000 : 3500);
+}
+
+function layoutPreview() {
+  const wrap = $('#previewWrap');
+  const stage = wrap.parentElement;
+  const [W, H] = dims();
+  const ratio = W / H;
+  const narrow = window.matchMedia('(max-width: 900px)').matches;
+  const reserved = $('.transition-bar').offsetHeight + 150 + 20;
+  const availH = narrow ? window.innerHeight * 0.55 : stage.clientHeight - reserved;
+  const availW = stage.clientWidth;
+  let w = Math.min(availW, Math.max(160, availH) * ratio);
+  wrap.style.width = Math.floor(w) + 'px';
+  wrap.style.height = Math.floor(w / ratio) + 'px';
+}
+
+function formatTime(ms) {
+  const s = Math.floor(ms / 1000);
+  const p = n => String(n).padStart(2, '0');
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor((s / 60) % 60))}:${p(s % 60)}`;
+}
+
+async function updateStats() {
+  const since = liveSince || recSince;
+  $('#timer').textContent = since ? formatTime(Date.now() - since) : '00:00:00';
+  const parts = [`${compositor.measuredFps} fps`];
+  if (publisher && liveState === 'live') parts.push(`${await publisher.kbps()} kbps`);
+  if (recorder.active) parts.push(`REC ${(recorder.bytes / 1048576).toFixed(1)} MB`);
+  $('#stats').textContent = parts.join(' · ');
+}
+
+function checkEnvironment() {
+  const problems = [];
+  if (!capabilities.secure) problems.push('La pagina non è in HTTPS: fotocamera e microfono saranno bloccati.');
+  if (!capabilities.captureStream) problems.push('Questo browser non può trasmettere il canvas (aggiorna il browser).');
+  if (!capabilities.mediaRecorder) problems.push('Registrazione locale non disponibile.');
+  problems.forEach(p => toast(p, 'error'));
+}
+
+// ---------------------------------------------------------------- avvio
+
+function buildTypeGrid() {
+  const grid = $('#sourceTypes');
+  for (const [key, t] of Object.entries(TYPES)) {
+    const ok = t.available();
+    grid.append(el('button', {
+      type: 'button', disabled: !ok,
+      onclick: () => { $('#addSourceDlg').close(); addSource(key); },
+    }, el('span', { class: 'big' }, t.icon), t.label, el('small', {}, ok ? t.desc : 'Non supportato su questo dispositivo')));
+  }
+}
+
+function bindUI() {
+  $('#btnAddScene').onclick = addScene;
+  $('#btnDupScene').onclick = duplicateScene;
+  $('#btnRenameScene').onclick = renameScene;
+  $('#btnDelScene').onclick = deleteScene;
+  $('#btnAddSource').onclick = () => $('#addSourceDlg').showModal();
+  $('#btnSrcUp').onclick = () => moveItem(1);
+  $('#btnSrcDown').onclick = () => moveItem(-1);
+  $('#btnSrcDup').onclick = duplicateItem;
+  $('#btnSrcDel').onclick = deleteItem;
+  $('#btnStream').onclick = () => (liveState === 'off' ? startStream() : stopStream());
+  $('#btnRecord').onclick = toggleRecord;
+  $('#btnSnapshot').onclick = snapshot;
+  $('#btnSettings').onclick = () => openSettings();
+  $('#btnOutputSettings').onclick = () => openSettings('tab-stream');
+  $('#btnMic').onclick = () => (micStream ? stopMic() : startMic());
+  $('#btnFullscreen').onclick = () => {
+    const d = document;
+    if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    else (d.documentElement.requestFullscreen || d.documentElement.webkitRequestFullscreen)?.call(d.documentElement);
+  };
+
+  $('#transitionType').value = state.settings.transition;
+  $('#transitionDur').value = String(state.settings.transitionDur);
+  $('#transitionType').onchange = e => { state.settings.transition = e.target.value; save(); };
+  $('#transitionDur').onchange = e => { state.settings.transitionDur = Number(e.target.value); save(); };
+
+  form.querySelectorAll('.tab').forEach(t => (t.onclick = () => switchTab(t.dataset.tab)));
+  form.streamMode.onchange = showMode;
+  form.rtmpPreset.onchange = () => { const u = RTMP_PRESETS[form.rtmpPreset.value]; if (u) form.rtmpUrl.value = u; };
+  form.whipPreset.onchange = () => { const u = WHIP_PRESETS[form.whipPreset.value]; if (u) form.whipUrl.value = u; };
+  settingsDlg.addEventListener('close', () => { if (settingsDlg.returnValue === 'save') applySettings(); });
+
+  // Scorciatoie da tastiera (per tablet con tastiera).
+  document.addEventListener('keydown', e => {
+    if (e.target.closest('input, textarea, select') || document.querySelector('dialog[open]')) return;
+    const it = selectedItem();
+    if (/^[1-9]$/.test(e.key) && state.scenes[Number(e.key) - 1]) setActiveScene(state.scenes[Number(e.key) - 1].id);
+    if (!it || it.locked) return;
+    const step = e.shiftKey ? 10 : 1;
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (moves[e.key]) { e.preventDefault(); it.x += moves[e.key][0]; it.y += moves[e.key][1]; refreshGeomFields(); save(); }
+    if (e.key === 'Delete' || e.key === 'Backspace') deleteItem();
+  });
+
+  // Il primo tocco sblocca l'audio (requisito di iOS/Android) e avvia il microfono.
+  document.addEventListener('pointerdown', async () => {
+    await audio.resume();
+    if (state.settings.micEnabled && !micStream && capabilities.getUserMedia) startMic();
+  }, { once: true });
+
+  window.addEventListener('resize', layoutPreview);
+  new ResizeObserver(layoutPreview).observe($('.stage'));
+  window.addEventListener('beforeunload', e => { if (liveState !== 'off' || recorder.active) { e.preventDefault(); e.returnValue = ''; } });
+  audio.onchange = () => renderMixer();
+}
+
+function init() {
+  const [W, H] = dims();
+  compositor.setSize(W, H);
+  compositor.fps = Number(state.settings.fps);
+  audio.setMonitor(state.settings.monitor);
+  compositor.setScene(activeScene(), { type: 'cut' });
+  compositor.start();
+
+  const editor = new Editor($('#overlay'), programCanvas, {
+    getScene: activeScene,
+    getSelected: selectedItem,
+    select,
+    onChange: refreshGeomFields,
+    onCommit: save,
+  });
+
+  buildTypeGrid();
+  bindUI();
+  renderScenes(); renderSources(); renderProps(); renderMixer();
+  updateOutputInfo();
+  layoutPreview();
+  checkEnvironment();
+
+  for (const scene of state.scenes) for (const it of scene.items) ensureRuntime(it);
+
+  const uiLoop = () => { editor.draw(); updateMeters(); requestAnimationFrame(uiLoop); };
+  uiLoop();
+  setInterval(updateStats, 1000);
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  // Accesso per i test automatici/debug.
+  window.studio = { state, runtimes, audio, compositor, recorder, addSource, setActiveScene, startStream, stopStream, toggleRecord, startMic };
+}
+
+init();

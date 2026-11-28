@@ -1,0 +1,137 @@
+// Studio Live — relay WebSocket -> RTMP.
+// Riceve dal tablet il video (WebM/MP4 di MediaRecorder) via WebSocket e lo
+// inoltra con ffmpeg a YouTube, Twitch, Facebook o qualsiasi server RTMP(S).
+// Serve anche l'app stessa, così basta un solo indirizzo.
+//
+// Variabili d'ambiente:
+//   PORT         porta di ascolto (predefinita 8443 con TLS, 8080 senza)
+//   RELAY_TOKEN  token obbligatorio per usare il relay (fortemente consigliato)
+//   TLS_CERT     percorso del certificato (PEM) per servire in HTTPS/WSS
+//   TLS_KEY      percorso della chiave privata (PEM)
+//   FFMPEG       percorso di ffmpeg (predefinito: "ffmpeg" nel PATH)
+//   ALLOW_FILE_TARGET=1  consente target file:// (solo per test locali)
+
+import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const appDir = path.resolve(here, '..');
+const TOKEN = process.env.RELAY_TOKEN || '';
+const FFMPEG = process.env.FFMPEG || 'ffmpeg';
+const tls = process.env.TLS_CERT && process.env.TLS_KEY;
+const PORT = Number(process.env.PORT) || (tls ? 8443 : 8080);
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json',
+};
+
+function serveStatic(req, res) {
+  const url = new URL(req.url, 'http://x');
+  let rel = decodeURIComponent(url.pathname);
+  if (rel.endsWith('/')) rel += 'index.html';
+  const file = path.resolve(appDir, '.' + rel);
+  if (!file.startsWith(appDir + path.sep) || file.startsWith(path.join(appDir, 'relay'))) {
+    res.writeHead(404).end();
+    return;
+  }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404).end('Non trovato'); return; }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(data);
+  });
+}
+
+const server = tls
+  ? https.createServer({ cert: fs.readFileSync(process.env.TLS_CERT), key: fs.readFileSync(process.env.TLS_KEY) }, serveStatic)
+  : http.createServer(serveStatic);
+
+const wss = new WebSocketServer({ server, path: '/relay', maxPayload: 16 * 1024 * 1024 });
+
+const clamp = (v, min, max, def) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def;
+};
+
+function validTarget(target) {
+  try {
+    const u = new URL(target);
+    if (u.protocol === 'rtmp:' || u.protocol === 'rtmps:') return true;
+    if (u.protocol === 'file:' && process.env.ALLOW_FILE_TARGET === '1') return true;
+  } catch { /* non valido */ }
+  return false;
+}
+
+function redact(target) {
+  // Non scrivere la chiave di stream nei log.
+  return target.replace(/\/[^/]+$/, '/****');
+}
+
+wss.on('connection', (ws, req) => {
+  const q = new URL(req.url, 'http://x').searchParams;
+  if (TOKEN && q.get('token') !== TOKEN) {
+    ws.close(4001, 'Token del relay non valido');
+    return;
+  }
+  const target = q.get('target') || '';
+  if (!validTarget(target)) {
+    ws.close(4002, 'Destinazione RTMP non valida');
+    return;
+  }
+  const vb = clamp(q.get('vb'), 300, 12000, 2500);
+  const ab = clamp(q.get('ab'), 64, 320, 128);
+  const fps = clamp(q.get('fps'), 15, 60, 30);
+  const out = target.startsWith('file:') ? fileURLToPath(target) : target;
+
+  const args = [
+    '-hide_banner', '-loglevel', 'warning',
+    '-fflags', '+genpts', '-thread_queue_size', '1024',
+    '-i', 'pipe:0',
+    '-map', '0:v:0', '-map', '0:a:0?',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-profile:v', 'main',
+    '-pix_fmt', 'yuv420p', '-r', String(fps), '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
+    '-b:v', `${vb}k`, '-maxrate', `${vb}k`, '-bufsize', `${vb * 2}k`,
+    '-c:a', 'aac', '-b:a', `${ab}k`, '-ar', '44100', '-ac', '2',
+    '-f', 'flv', out,
+  ];
+
+  console.log(`[relay] nuova diretta -> ${redact(target)} (${vb} kbps, ${fps} fps)`);
+  const ff = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'] });
+  let lastErr = '';
+  ff.stderr.on('data', d => { lastErr = d.toString().trim().split('\n').pop(); process.stderr.write(`[ffmpeg] ${d}`); });
+  ff.stdin.on('error', () => { /* ffmpeg terminato */ });
+  ff.on('error', err => {
+    lastErr = err.code === 'ENOENT' ? 'ffmpeg non installato sul server' : err.message;
+  });
+  ff.on('close', code => {
+    console.log(`[relay] ffmpeg terminato (codice ${code})`);
+    if (ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ error: lastErr || `ffmpeg terminato (codice ${code})` }));
+      ws.close(1011, 'ffmpeg terminato');
+    }
+  });
+
+  ws.send(JSON.stringify({ ready: true }));
+
+  ws.on('message', (data, isBinary) => {
+    if (!isBinary) return;
+    if (ff.stdin.writable) ff.stdin.write(data);
+  });
+  ws.on('close', () => {
+    console.log('[relay] tablet disconnesso');
+    ff.stdin.end();
+    setTimeout(() => ff.kill('SIGINT'), 3000);
+  });
+});
+
+server.listen(PORT, () => {
+  const proto = tls ? 'https' : 'http';
+  console.log(`Studio Live relay su ${proto}://0.0.0.0:${PORT}  (app: /, relay: ${tls ? 'wss' : 'ws'}://…:${PORT}/relay)`);
+  if (!TOKEN) console.warn('ATTENZIONE: RELAY_TOKEN non impostato, chiunque raggiunga il server può usarlo.');
+  if (!tls) console.warn('Senza HTTPS il tablet non darà accesso a fotocamera/microfono: usa TLS_CERT/TLS_KEY o un tunnel HTTPS.');
+});
