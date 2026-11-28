@@ -55,6 +55,20 @@ function serveStatic(req, res) {
 const restream = createRestreamHandler({ dir: here, relayToken: TOKEN });
 
 // Stato del relay, usato dall'app per la diagnosi («Verifica relay»).
+// Misura della velocità di upload del tablet verso il relay (qualità automatica).
+function speedtest(req, res) {
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname !== '/speedtest') return false;
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
+  if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' }).end(); return true; }
+  if (TOKEN && url.searchParams.get('token') !== TOKEN) { res.writeHead(401, cors).end('{"error":"token"}'); return true; }
+  let bytes = 0;
+  const t0 = Date.now();
+  req.on('data', d => { bytes += d.length; if (bytes > 10 * 1024 * 1024) req.destroy(); });
+  req.on('end', () => res.writeHead(200, cors).end(JSON.stringify({ bytes, ms: Date.now() - t0 })));
+  return true;
+}
+
 function health(req, res) {
   const url = new URL(req.url, 'http://x');
   if (url.pathname !== '/health') return false;
@@ -73,6 +87,7 @@ function health(req, res) {
 
 async function handleHttp(req, res) {
   if (health(req, res)) return;
+  if (speedtest(req, res)) return;
   if (await restream(req, res)) return;
   if (await handleFetch(req, res, { relayToken: TOKEN })) return;
   serveStatic(req, res);
@@ -126,13 +141,16 @@ wss.on('connection', (ws, req) => {
   const vb = clamp(q.get('vb'), 300, 12000, 2500);
   const ab = clamp(q.get('ab'), 64, 320, 128);
   const fps = clamp(q.get('fps'), 15, 60, 30);
+  // Altezza del video in uscita (qualità automatica): 0 = come arriva dal tablet.
+  const outH = clamp(q.get('h'), 0, 2160, 0);
   const out = target.startsWith('file:') ? fileURLToPath(target) : target;
 
   const args = [
-    '-hide_banner', '-loglevel', 'warning',
+    '-hide_banner', '-loglevel', 'warning', '-y',
     '-fflags', '+genpts', '-thread_queue_size', '1024',
     '-i', 'pipe:0',
     '-map', '0:v:0', '-map', '0:a:0?',
+    ...(outH >= 240 ? ['-vf', `scale=-2:${outH - (outH % 2)}`] : []),
     '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-profile:v', 'main',
     '-pix_fmt', 'yuv420p', '-r', String(fps), '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
     '-b:v', `${vb}k`, '-maxrate', `${vb}k`, '-bufsize', `${vb * 2}k`,
@@ -140,7 +158,7 @@ wss.on('connection', (ws, req) => {
     '-f', 'flv', out,
   ];
 
-  console.log(`[relay] nuova diretta -> ${redact(target)} (${vb} kbps, ${fps} fps)`);
+  console.log(`[relay] nuova diretta -> ${redact(target)} (${vb} kbps, ${fps} fps${outH ? `, ${outH}p` : ''})`);
   const ff = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'] });
   let lastErr = '';
   ff.stderr.on('data', d => { lastErr = d.toString().trim().split('\n').pop(); process.stderr.write(`[ffmpeg] ${d}`); });

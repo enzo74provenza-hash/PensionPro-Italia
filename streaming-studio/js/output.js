@@ -74,10 +74,37 @@ function waitIceGathering(pc, timeout = 2500) {
   });
 }
 
-export class WhipPublisher {
-  constructor() { this.pc = null; this.resource = null; this._lastBytes = 0; this._lastT = 0; }
+import { heightForBitrate } from './network.js';
 
-  async start(stream, { url, token, videoBitrate, audioBitrate, onState }) {
+export class WhipPublisher {
+  constructor() { this.pc = null; this.resource = null; this._lastBytes = 0; this._lastT = 0; this.adaptInfo = null; }
+
+  // Qualità automatica: segue la banda disponibile stimata da WebRTC, senza interruzioni.
+  async _adapt() {
+    const pc = this.pc;
+    if (!pc || pc.connectionState !== 'connected') return;
+    const stats = await pc.getStats();
+    let avail = null;
+    stats.forEach(r => {
+      if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded' && r.availableOutgoingBitrate) avail = r.availableOutgoingBitrate;
+    });
+    if (!avail) return;
+    const target = Math.round(Math.max(300e3, Math.min(this.maxBps, avail * 0.85)));
+    const h = heightForBitrate(target / 1000, this.srcH);
+    const scale = Math.max(1, this.srcH / h);
+    const sender = pc.getSenders().find(s => s.track?.kind === 'video');
+    if (!sender) return;
+    const prev = this.adaptInfo;
+    this.adaptInfo = { availKbps: Math.round(avail / 1000), targetKbps: Math.round(target / 1000), height: Math.round(this.srcH / scale) };
+    if (prev && Math.abs(prev.targetKbps - target / 1000) < prev.targetKbps * 0.1 && prev.height === this.adaptInfo.height) return;
+    const p = sender.getParameters();
+    if (!p.encodings?.length) p.encodings = [{}];
+    p.encodings[0].maxBitrate = target;
+    p.encodings[0].scaleResolutionDownBy = scale;
+    try { await sender.setParameters(p); } catch { /* non supportato */ }
+  }
+
+  async start(stream, { url, token, videoBitrate, audioBitrate, onState, adaptive = false, maxBitrate = videoBitrate, outHeight = 0 }) {
     if (!url) throw new Error('Imposta l\'URL WHIP nelle impostazioni.');
     const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle', iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
     this.pc = pc;
@@ -86,7 +113,11 @@ export class WhipPublisher {
     const [at] = stream.getAudioTracks();
     // Per la diretta si preferisce mantenere la risoluzione piena.
     if ('contentHint' in vt) vt.contentHint = 'detail';
-    const vtx = pc.addTransceiver(vt, { direction: 'sendonly', streams: [stream], sendEncodings: [{ maxBitrate: videoBitrate * 1000 }] });
+    this.srcH = vt.getSettings().height || 720;
+    this.maxBps = Math.max(videoBitrate, maxBitrate) * 1000;
+    const startScale = outHeight && outHeight < this.srcH ? this.srcH / outHeight : 1;
+    const vtx = pc.addTransceiver(vt, { direction: 'sendonly', streams: [stream], sendEncodings: [{ maxBitrate: videoBitrate * 1000, scaleResolutionDownBy: startScale }] });
+    this.adaptive = adaptive;
     if (at) pc.addTransceiver(at, { direction: 'sendonly', streams: [stream], sendEncodings: [{ maxBitrate: audioBitrate * 1000 }] });
 
     // Molti servizi (es. Twitch) accettano solo H.264: lo mettiamo per primo.
@@ -128,9 +159,12 @@ export class WhipPublisher {
       const p = sender.getParameters();
       if (!p.encodings?.length) p.encodings = [{}];
       p.encodings[0].maxBitrate = videoBitrate * 1000;
-      p.degradationPreference = 'maintain-resolution';
+      p.encodings[0].scaleResolutionDownBy = startScale;
+      // In automatico si lascia al browser la scelta tra fluidità e definizione.
+      p.degradationPreference = adaptive ? 'balanced' : 'maintain-resolution';
       try { await sender.setParameters(p); } catch { /* non supportato */ }
     }
+    if (adaptive) this.adaptTimer = setInterval(() => this._adapt().catch(() => {}), 2000);
   }
 
   async kbps() {
@@ -145,6 +179,7 @@ export class WhipPublisher {
   }
 
   stop() {
+    clearInterval(this.adaptTimer);
     if (this.resource) {
       const headers = this.token ? { Authorization: `Bearer ${this.token}` } : {};
       fetch(this.resource, { method: 'DELETE', headers }).catch(() => {});
@@ -158,7 +193,7 @@ export class WhipPublisher {
 export class RelayPublisher {
   constructor() { this.ws = null; this.rec = null; this.bytes = 0; this._lastBytes = 0; this._lastT = 0; }
 
-  start(stream, { relayUrl, relayToken, rtmpUrl, streamKey, videoBitrate, audioBitrate, fps, onState }) {
+  start(stream, { relayUrl, relayToken, rtmpUrl, streamKey, videoBitrate, audioBitrate, fps, onState, outHeight = 0, watchBacklog = false }) {
     return new Promise((resolve, reject) => {
       if (!relayUrl) return reject(new Error('Imposta l\'URL del relay nelle impostazioni.'));
       if (!rtmpUrl) return reject(new Error('Imposta il server RTMP nelle impostazioni.'));
@@ -171,6 +206,7 @@ export class RelayPublisher {
       u.searchParams.set('ab', audioBitrate);
       u.searchParams.set('fps', fps);
       u.searchParams.set('mime', mimeType);
+      if (outHeight) u.searchParams.set('h', outHeight);
       if (relayToken) u.searchParams.set('token', relayToken);
 
       let opened = false;
@@ -193,6 +229,18 @@ export class RelayPublisher {
         };
         this.rec.start(250);
         onState?.('connected');
+        // Se i dati si accumulano (upload troppo lento) lo si segnala: la regia può scendere di qualità.
+        if (watchBacklog) {
+          // Assestamento: niente avvisi nei primi 15 s e solo se il ritardo persiste.
+          let lastWarn = Date.now();
+          let slowChecks = 0;
+          this.backlogTimer = setInterval(() => {
+            const secs = ws.bufferedAmount / ((videoBitrate + audioBitrate) * 125);
+            this.backlogSeconds = secs;
+            slowChecks = secs > 4 ? slowChecks + 1 : 0;
+            if (slowChecks >= 2 && Date.now() - lastWarn > 15000) { lastWarn = Date.now(); slowChecks = 0; onState?.('slow', secs); }
+          }, 2000);
+        }
         resolve();
       };
       ws.onmessage = e => {
@@ -221,6 +269,7 @@ export class RelayPublisher {
   }
 
   stop() {
+    clearInterval(this.backlogTimer);
     if (this.rec && this.rec.state !== 'inactive') this.rec.stop();
     this.rec = null;
     if (this.ws) {

@@ -122,6 +122,31 @@ ffmpeg verso il server RTMP. Se non hai un certificato, puoi esporre il relay
 (`cloudflared tunnel --url http://localhost:8080`) e usare l'indirizzo `wss://…/relay`
 che ottieni. In quel caso puoi aprire l'app direttamente dallo stesso indirizzo.
 
+## Qualità automatica in base alla connessione
+
+Con **⚙ Impostazioni → Video → Qualità automatica**, attiva di default, l'app sceglie da sola la qualità della diretta:
+
+- **All'avvio della diretta** misura in pochi secondi la velocità di upload e sceglie il profilo.
+  La misura è precisa con il relay; senza relay è una stima del browser.
+
+  | Upload | Qualità |
+  |---|---|
+  | ≥ 9 Mbps | 1080p · 6000 kbps |
+  | ≥ 6,5 Mbps | 1080p · 4500 kbps |
+  | ≥ 4,5 Mbps | 720p · 3000 kbps |
+  | ≥ 3 Mbps | 720p · 2000 kbps |
+  | ≥ 1,8 Mbps | 540p · 1200 kbps |
+  | ≥ 1 Mbps | 360p · 700 kbps |
+  | meno | 360p · 450 kbps (con avviso) |
+
+  Non si supera mai la risoluzione delle scene né il 70% dell'upload misurato.
+- **Durante la diretta con WHIP** la qualità segue la rete in continuazione, senza interruzioni:
+  scende quando la banda cala e risale quando migliora. In alto vedi la banda stimata e la risoluzione inviata.
+- **Durante la diretta con il relay**, se l'upload non regge (i dati si accumulano), l'app scende di un livello,
+  al massimo uno ogni 15 secondi, con una riconnessione di 1–2 secondi.
+- La composizione delle scene non cambia: viene ridotto solo il video inviato.
+- Il pulsante **📶 Prova connessione** mostra in anticipo la qualità che verrebbe usata.
+
 ## Consigli
 
 - Usa il Wi-Fi, con un upload stabile di almeno 1,5 volte il bitrate video
