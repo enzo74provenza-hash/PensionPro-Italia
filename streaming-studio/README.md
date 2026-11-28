@@ -16,6 +16,9 @@ installa sulla schermata Home come un'app (PWA). Non richiede app store né comp
 - **Registrazione locale** (MP4 su iPad/Safari, WebM o MP4 su Android/Chrome) e istantanee PNG
 - Uscita 480p/720p/1080p o **verticale 9:16**, 24/30/60 fps, bitrate regolabile
 - Schermo sempre acceso durante la diretta, configurazione salvata sul dispositivo, uso offline
+- **Sport** (cartella [`sport/`](sport/README.md)): replay istantaneo con slow-motion, highlights (anche
+  automatici) con esportazione e montaggio, **scouting pallavolo** con tabellino, analisi di ricezione, attacco
+  e rotazioni, note tattiche con minutaggio, report Excel e tabellone in sovrimpressione
 
 ## Requisiti del tablet
 
@@ -135,6 +138,7 @@ streaming-studio/
 │   ├── audio.js       mixer Web Audio e vu-meter
 │   ├── output.js      registrazione, WHIP, relay, blocco schermo
 │   └── media.js       accesso a fotocamere e file
+├── sport/           replay, highlights, scouting pallavolo (vedi sport/README.md)
 └── relay/
     ├── server.js                    relay WebSocket → RTMP (Node + ffmpeg)
     ├── Avvia relay Studio Live.bat  avvio con doppio clic su Windows

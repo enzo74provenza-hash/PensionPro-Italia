@@ -16,6 +16,7 @@ export class Compositor {
     this._fpsT = performance.now();
     this._last = 0;
     this.running = false;
+    this.overlays = []; // funzioni (ctx, now) disegnate sopra la scena (es. replay)
   }
 
   setSize(w, h) {
@@ -68,6 +69,10 @@ export class Compositor {
       else this.drawScene(this.prevScene, 1);
     }
     if (this.scene) this.drawScene(this.scene, t);
+    for (const fn of this.overlays) {
+      try { fn(this.ctx, now); } catch { /* ignora */ }
+      this.ctx.globalAlpha = 1;
+    }
 
     this.frames++;
     if (now - this._fpsT >= 1000) {
