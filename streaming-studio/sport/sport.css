@@ -111,3 +111,10 @@
   .vp-scout .span2 { grid-column: auto; }
   .vp-points { font-size: 32px; }
 }
+
+/* ---------- Loghi e formazione ---------- */
+.logo-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.team-logo { width: 72px; height: 72px; object-fit: contain; border-radius: 10px; background: repeating-conic-gradient(#2a2f3d 0 25%, #1f2330 0 50%) 0 0 / 14px 14px; }
+.team-logo.empty { display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); border: 1px dashed var(--line); background: none; }
+.lineup { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--line); border-radius: 10px; }
+.lineup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; border-top: 4px solid #e8eaf0; padding-top: 6px; }

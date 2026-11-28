@@ -74,10 +74,26 @@ Dalla scheda **Partita e report**:
 - **🖨 Report da stampare / PDF**: pagina stampabile (Condividi → Stampa → Salva come PDF);
 - **💾 Salva partita / 📂 Apri partita**: backup in JSON, da conservare o da aprire su un altro dispositivo.
 
+### Loghi, formazione e risultato
+
+Nella scheda **Squadre** dello Scout, per ogni squadra:
+- **logo**: dal dispositivo (📁) o dalle immagini del sito (🗂, cartella `media/`);
+- **allenatore** e **formazione iniziale**: i sei titolari nelle posizioni 1–6 (rete in alto, posizione 1 = chi batte) e il libero;
+- **🖼 Scarica immagine della formazione** (PNG 1920×1080).
+
+Sorgenti da aggiungere alle scene (＋ Sorgenti):
+- **📋 Formazione pallavolo**: il campo con i titolari (numero, nome, ruolo), il libero, l'allenatore e il logo.
+  Senza formazione mostra l'elenco dei giocatori.
+- **🏆 Risultato pallavolo**: loghi delle due squadre, set vinti e parziali.
+  Il titolo si imposta da solo: «Fine 2° set», «Risultato finale»…
+  Dalle proprietà puoi anche **scaricare l'immagine del risultato**.
+- Dalla scheda **Partita e report**: **🖼 Immagine risultato 16:9** e **quadrata** (per Instagram e Facebook).
+
 ### Tabellone in diretta
 
-Aggiungi la sorgente **Tabellone pallavolo** a una scena: mostra squadre, set vinti, parziali, punti e
-squadra al servizio, aggiornati in tempo reale dallo scouting. Puoi spostarlo e ridimensionarlo come ogni altra sorgente.
+Aggiungi la sorgente **Tabellone pallavolo** a una scena: mostra squadre, loghi, set vinti, parziali, punti e
+squadra al servizio, aggiornati in tempo reale dallo scouting. Due stili: **compatto** (due righe, in un angolo) e
+**barra larga** (da mettere in basso). Puoi spostarlo e ridimensionarlo come ogni altra sorgente.
 
 ## File
 

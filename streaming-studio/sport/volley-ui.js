@@ -8,6 +8,9 @@ import {
   opponentTargets, keyMoments, suggestions, fmtPct,
 } from './volley-stats.js';
 import { buildXlsxReport, buildHtmlReport } from './report.js';
+import { drawResultCard, drawLineupCard, renderPng, getLogo } from './graphics.js';
+import { pickSiteImages } from '../overlays/builtin.js';
+import { fileToDataURL, shrinkImage } from '../js/media.js';
 
 const STORAGE_KEY = 'studioLive.volley.v1';
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -380,13 +383,38 @@ export class VolleyPanel {
         }).filter(p => p.number);
         this.store.save();
       });
+      // Logo
+      const setLogo = url => { t.logo = url; getLogo(url); this.store.save(); };
+      const logoBox = el('div', { class: 'logo-row' },
+        t.logo ? el('img', { src: t.logo, class: 'team-logo', alt: '' }) : el('div', { class: 'team-logo empty' }, 'nessun logo'),
+        el('div', { class: 'row' },
+          el('button', { class: 'small-btn', onclick: async () => {
+            const input = el('input', { type: 'file', accept: 'image/*' });
+            input.onchange = async () => { const f = input.files[0]; if (f) setLogo(await shrinkImage(await fileToDataURL(f), 400)); };
+            input.click();
+          } }, '📁 Dal dispositivo'),
+          el('button', { class: 'small-btn', onclick: async () => { const [u] = await pickSiteImages(); if (u) setLogo(u); } }, '🗂 Dal sito'),
+          t.logo ? el('button', { class: 'small-btn danger', onclick: () => setLogo('') }, '✕') : null));
+      // Formazione iniziale
+      if (!m.lineup) m.lineup = { home: { pos: ['', '', '', '', '', ''], libero: '' }, away: { pos: ['', '', '', '', '', ''], libero: '' } };
+      const lu = m.lineup[team] || (m.lineup[team] = { pos: ['', '', '', '', '', ''], libero: '' });
+      const opts = sel => [el('option', { value: '' }, '—'), ...[...t.players].sort((a, b) => Number(a.number) - Number(b.number)).map(p => el('option', { value: p.number, selected: String(sel) === String(p.number) }, `#${p.number} ${p.name || ''}`))];
+      const posSel = i => el('label', {}, `Pos. ${i + 1}${i === 0 ? ' (batte)' : ''}`, el('select', { onchange: e => { lu.pos[i] = e.target.value; this.store.save(); } }, opts(lu.pos[i])));
+      const lineupBox = el('div', { class: 'lineup' },
+        el('div', { class: 'muted small' }, 'Formazione iniziale: rete in alto, come la vede la squadra in campo'),
+        el('div', { class: 'lineup-grid' }, [3, 2, 1, 4, 5, 0].map(posSel)),
+        el('label', {}, 'Libero', el('select', { onchange: e => { lu.libero = e.target.value; this.store.save(); } }, opts(lu.libero))));
       return el('section', { class: 'card' },
         el('h3', {}, team === 'home' ? 'Squadra di casa' : 'Squadra ospite'),
+        logoBox,
         el('label', {}, 'Nome', el('input', { type: 'text', value: t.name, onchange: e => { t.name = e.target.value || t.name; this.store.save(); } })),
         el('div', { class: 'grid2' },
           el('label', {}, 'Sigla (3 lettere)', el('input', { type: 'text', maxlength: 4, value: t.short, onchange: e => { t.short = e.target.value.toUpperCase() || t.short; this.store.save(); } })),
           el('label', {}, 'Colore', el('input', { type: 'color', value: t.color, onchange: e => { t.color = e.target.value; this.store.save(); } }))),
-        el('label', {}, 'Giocatori (ruoli facoltativi: P S O C L)', roster));
+        el('label', {}, 'Giocatori (ruoli facoltativi: P S O C L)', roster),
+        el('label', {}, 'Allenatore', el('input', { type: 'text', value: t.coach || '', onchange: e => { t.coach = e.target.value; this.store.save(); } })),
+        t.players.length ? lineupBox : el('p', { class: 'muted small' }, 'Dopo aver inserito i giocatori potrai scegliere la formazione.'),
+        el('button', { class: 'small-btn', onclick: () => this.downloadLineupImage(team) }, '🖼 Scarica immagine della formazione'));
     };
     return el('div', { class: 'vp-grid2' }, teamCard('home'), teamCard('away'));
   }
@@ -421,13 +449,34 @@ export class VolleyPanel {
         el('label', {}, 'Squadra analizzata per le indicazioni', el('select', { onchange: e => { this.statsTeam = e.target.value; } }, ['home', 'away'].map(t => el('option', { value: t, selected: this.statsTeam === t }, m[t].name)))),
         el('div', { class: 'row' },
           el('button', { class: 'small-btn primary', onclick: () => this.ctx.saveBlob(buildXlsxReport(m, this.statsTeam), fileName('xlsx'), true) }, '📊 Report Excel'),
-          el('button', { class: 'small-btn', onclick: () => this.openPrintable() }, '🖨 Report da stampare / PDF'))),
+          el('button', { class: 'small-btn', onclick: () => this.openPrintable() }, '🖨 Report da stampare / PDF')),
+        el('div', { class: 'row' },
+          el('button', { class: 'small-btn', onclick: () => this.downloadResultImage('wide') }, '🖼 Immagine risultato 16:9'),
+          el('button', { class: 'small-btn', onclick: () => this.downloadResultImage('square') }, '🖼 Immagine risultato quadrata (social)'))),
       el('section', { class: 'card' }, el('h3', {}, 'Archivio'),
         el('div', { class: 'row' },
           el('button', { class: 'small-btn', onclick: () => this.ctx.saveBlob(new Blob([JSON.stringify(m, (k, v) => (k.startsWith('_') ? undefined : v), 2)], { type: 'application/json' }), fileName('json')) }, '💾 Salva partita (backup)'),
           el('button', { class: 'small-btn', onclick: () => this.importJson() }, '📂 Apri partita'),
           el('button', { class: 'small-btn danger', onclick: () => this.resetMatch() }, '🗑 Nuova partita')),
         el('p', { class: 'muted small' }, `${m.events.length} eventi, ${m.notes.length} annotazioni. I dati restano salvati su questo dispositivo.`)));
+  }
+
+  fileBase() {
+    const m = this.m;
+    return `${(m.home.short + '-' + m.away.short).toLowerCase()}-${new Date(m.created).toISOString().slice(0, 10)}`;
+  }
+
+  async downloadResultImage(format = 'wide') {
+    const m = this.m, d = this.d;
+    const [w, h] = format === 'square' ? [1080, 1080] : [1920, 1080];
+    const blob = await renderPng((g, W, H) => drawResultCard(g, 0, 0, W, H, m, d, {}), w, h, [m.home.logo, m.away.logo]);
+    this.ctx.saveBlob(blob, `risultato-${this.fileBase()}${format === 'square' ? '-quadrato' : ''}.png`, true);
+  }
+
+  async downloadLineupImage(team) {
+    const m = this.m;
+    const blob = await renderPng((g, W, H) => drawLineupCard(g, 0, 0, W, H, m, team, {}), 1920, 1080, [m[team].logo]);
+    this.ctx.saveBlob(blob, `formazione-${m[team].short.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.png`, true);
   }
 
   openPrintable() {

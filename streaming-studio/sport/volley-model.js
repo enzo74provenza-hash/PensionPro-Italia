@@ -34,8 +34,10 @@ export function newMatch() {
     id: uid(),
     created: Date.now(),
     title: '',
-    home: { name: 'Casa', short: 'CAS', color: '#1f6feb', players: [] },
-    away: { name: 'Ospiti', short: 'OSP', color: '#d1242f', players: [] },
+    home: { name: 'Casa', short: 'CAS', color: '#1f6feb', players: [], logo: '', coach: '' },
+    away: { name: 'Ospiti', short: 'OSP', color: '#d1242f', players: [], logo: '', coach: '' },
+    // Formazione iniziale: numeri di maglia nelle posizioni 1–6 (zona 1 = battitore) e libero.
+    lineup: { home: { pos: ['', '', '', '', '', ''], libero: '' }, away: { pos: ['', '', '', '', '', ''], libero: '' } },
     rules: { bestOf: 5, setPoints: 25, tiePoints: 15 },
     setConfig: [{ firstServe: 'home', rot: { home: 1, away: 1 } }],
     events: [],

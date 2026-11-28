@@ -4,6 +4,7 @@
 import { ReplayBuffer, ClipPlayer, drawContain, renderClips } from './replay.js';
 import { VolleyStore, VolleyPanel } from './volley-ui.js';
 import { fmtTime } from './volley-model.js';
+import { drawLogo, drawScoreBar, drawResultCard, drawLineupCard, getLogo } from './graphics.js';
 
 const PREFS_KEY = 'studioLive.sport.v1';
 
@@ -235,9 +236,11 @@ export function initSport(ctx) {
     label: 'Tabellone pallavolo', icon: '🏐', desc: 'Punteggio e set dallo scouting',
     keepAspect: true, autoSize: true,
     available: () => true,
-    defaults: () => ({ size: 40, showSets: true, bg: '#0d1117', opacity: 0.92 }),
+    defaults: () => ({ size: 40, style: 'compact', showSets: true, showLogos: true, bg: '#0d1117', opacity: 0.92 }),
     fields: [
+      { key: 'style', label: 'Stile', type: 'select', options: [['compact', 'Compatto (due righe)'], ['bar', 'Barra larga (in basso)']] },
       { key: 'size', label: 'Dimensione', type: 'range', min: 16, max: 120, step: 1 },
+      { key: 'showLogos', label: 'Mostra i loghi delle squadre', type: 'checkbox' },
       { key: 'showSets', label: 'Mostra parziali dei set', type: 'checkbox' },
       { key: 'bg', label: 'Colore di sfondo', type: 'color' },
     ],
@@ -245,11 +248,21 @@ export function initSport(ctx) {
     draw(g, item) {
       const m = store.match, d = store.d, s = item.settings;
       const fs = s.size;
+      if (s.style === 'bar') {
+        const W = fs * 24;
+        const prev = g.globalAlpha;
+        g.globalAlpha = prev * (s.opacity ?? 0.92);
+        const h = drawScoreBar(g, item.x, item.y, W, m, d, { size: fs, showSets: s.showSets, showLogos: s.showLogos !== false, bg: s.bg });
+        g.globalAlpha = prev;
+        item.w = W; item.h = h;
+        return;
+      }
+      const logoW = s.showLogos !== false && (m.home.logo || m.away.logo) ? fs * 1.3 : 0;
       const rowH = fs * 1.5, pad = fs * 0.4;
       g.font = `700 ${fs}px system-ui, sans-serif`;
       const nameW = Math.max(g.measureText(m.home.name).width, g.measureText(m.away.name).width);
       const setsW = s.showSets ? d.sets.length * fs * 1.4 : 0;
-      const W = pad * 3 + fs * 0.5 + nameW + fs * 0.9 + fs * 1.2 + setsW + fs * 2.2 + pad;
+      const W = pad * 3 + fs * 0.5 + logoW + nameW + fs * 0.9 + fs * 1.2 + setsW + fs * 2.2 + pad;
       const Hh = rowH * 2 + pad * 2;
       item.w = W; item.h = Hh;
       g.fillStyle = s.bg;
@@ -264,6 +277,7 @@ export function initSport(ctx) {
         g.fillStyle = m[t].color;
         g.fillRect(x, y + rowH * 0.15, fs * 0.35, rowH * 0.7);
         x += fs * 0.35 + pad;
+        if (logoW) { drawLogo(g, m[t], x + logoW / 2 - fs * 0.1, cy, fs * 1.1); x += logoW; }
         g.fillStyle = '#fff';
         g.textAlign = 'left';
         g.font = `700 ${fs}px system-ui, sans-serif`;
@@ -291,6 +305,46 @@ export function initSport(ctx) {
       });
     },
   };
+
+  // Formazione e risultato finale (grafiche a tutto schermo o in un riquadro).
+  ctx.TYPES.volleyLineup = {
+    label: 'Formazione pallavolo', icon: '📋', desc: 'Sei titolari in campo, libero, allenatore e logo',
+    keepAspect: true,
+    available: () => true,
+    defaults: () => ({ team: 'home', title: 'FORMAZIONE', background: true }),
+    fields: [
+      { key: 'team', label: 'Squadra', type: 'select', options: [['home', 'Squadra di casa'], ['away', 'Squadra ospite']] },
+      { key: 'title', label: 'Titolo', type: 'text' },
+      { key: 'background', label: 'Sfondo', type: 'checkbox' },
+      { type: 'button', label: '✏️ Modifica formazione e logo (Scout → Squadre)', action: () => { panel.tab = 'teams'; panel.show(); } },
+    ],
+    remoteFields: ['title'],
+    async create() { return { release() {} }; },
+    draw(g, item) {
+      drawLineupCard(g, item.x, item.y, item.w, item.h, store.match, item.settings.team, { title: item.settings.title, background: item.settings.background });
+    },
+  };
+
+  ctx.TYPES.volleyResult = {
+    label: 'Risultato pallavolo', icon: '🏆', desc: 'Loghi, set vinti e parziali (fine set o finale)',
+    keepAspect: true,
+    available: () => true,
+    defaults: () => ({ title: '', subtitle: '', background: true }),
+    fields: [
+      { key: 'title', label: 'Titolo (vuoto = automatico: «Fine set», «Risultato finale»)', type: 'text' },
+      { key: 'subtitle', label: 'Sottotitolo (es. campionato, giornata)', type: 'text' },
+      { key: 'background', label: 'Sfondo', type: 'checkbox' },
+      { type: 'button', label: '🖼 Scarica immagine del risultato', action: () => panel.downloadResultImage() },
+    ],
+    remoteFields: ['title', 'subtitle'],
+    async create() { return { release() {} }; },
+    draw(g, item) {
+      drawResultCard(g, item.x, item.y, item.w, item.h, store.match, store.d, item.settings);
+    },
+  };
+
+  // Precarica i loghi, così compaiono al primo fotogramma.
+  getLogo(store.match.home.logo); getLogo(store.match.away.logo);
 
   // Scorciatoie da tastiera.
   document.addEventListener('keydown', e => {
