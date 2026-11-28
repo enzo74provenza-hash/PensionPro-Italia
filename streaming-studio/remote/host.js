@@ -38,7 +38,7 @@ function loadIds() {
  *        renderSources, renderProps, getSelectedId, save, addItem, getSport, getStatus }
  */
 export function initRemote(ctx) {
-  registerExternalTypes(ctx.TYPES, { getSettings: () => ctx.state.settings });
+  registerExternalTypes(ctx.TYPES, { getSettings: () => ctx.state.settings, restartItem: ctx.restartItem });
 
   let ids = loadIds();
   let peer = null;
@@ -209,10 +209,17 @@ export function initRemote(ctx) {
       t: 'state',
       scenes: ctx.state.scenes.map(s => ({ id: s.id, name: s.name })),
       active: ctx.state.activeSceneId,
-      items: [...scene.items].reverse().map(i => ({
-        id: i.id, name: i.name, icon: ctx.TYPES[i.type]?.icon || '•', type: i.type, visible: i.visible,
-        text: i.type === 'text' ? i.settings.text : undefined,
-      })),
+      items: [...scene.items].reverse().map(i => {
+        const t = ctx.TYPES[i.type];
+        const fields = {};
+        for (const k of t?.remoteFields || []) fields[k] = i.settings[k] ?? '';
+        return {
+          id: i.id, name: i.name, icon: t?.icon || '•', type: i.type, visible: i.visible,
+          text: i.type === 'text' ? i.settings.text : undefined,
+          fields: t?.remoteFields ? fields : undefined,
+          timer: i.type === 'timer' ? { running: !!i.settings.runningSince } : undefined,
+        };
+      }),
       replay: { active: !!sport?.player.active, buffer: !!sport?.buffer.active },
       status: ctx.getStatus(),
       volley: v ? {
@@ -247,6 +254,18 @@ export function initRemote(ctx) {
           ctx.save();
           if (ctx.getSelectedId() === item.id) ctx.renderProps();
         }
+        break;
+      case 'fields': {
+        const allowed = item ? ctx.TYPES[item.type]?.remoteFields || [] : [];
+        if (item && msg.values && typeof msg.values === 'object') {
+          for (const k of allowed) if (typeof msg.values[k] === 'string') item.settings[k] = msg.values[k].slice(0, 500);
+          ctx.save();
+          if (ctx.getSelectedId() === item.id) ctx.renderProps();
+        }
+        break;
+      }
+      case 'timer':
+        if (item?.type === 'timer' && ['start', 'pause', 'reset'].includes(msg.action)) ctx.TYPES.timer.timerAction(item, msg.action);
         break;
       case 'replay': sport?.replayButton(); break;
       case 'stopReplay': sport?.stopReplay(); break;

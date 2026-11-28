@@ -16,6 +16,8 @@ installa sulla schermata Home come un'app (PWA). Non richiede app store né comp
 - **Registrazione locale** (MP4 su iPad/Safari, WebM o MP4 su Android/Chrome) e istantanee PNG
 - Uscita 480p/720p/1080p o **verticale 9:16**, 24/30/60 fps, bitrate regolabile
 - Schermo sempre acceso durante la diretta, configurazione salvata sul dispositivo, uso offline
+- **Overlay integrati senza PC** (cartella [`overlays/`](overlays/README.md)): sottopancia animato, banner sponsor a
+  rotazione, scritta scorrevole, timer/countdown e immagini caricate nella cartella [`media/`](media/README.md) del sito
 - **Cellulare** (cartella [`remote/`](remote/README.md)): il cellulare come **telecamera senza fili** e come
   **telecomando** (scene, overlay, testi, replay, punteggio), collegato con un QR
 - **Overlay esterni**: immagini da link aggiornate da sole e **pagine web di overlay** (tramite il relay sul PC)
@@ -142,6 +144,8 @@ streaming-studio/
 │   ├── output.js      registrazione, WHIP, relay, blocco schermo
 │   └── media.js       accesso a fotocamere e file
 ├── sport/           replay, highlights, scouting pallavolo (vedi sport/README.md)
+├── overlays/        overlay integrati senza PC (vedi overlays/README.md)
+├── media/           immagini per gli overlay, pubblicate con l'app (vedi media/README.md)
 ├── remote/          cellulare (telecamera e telecomando) e overlay esterni (vedi remote/README.md)
 └── relay/
     ├── server.js                    relay WebSocket → RTMP (Node + ffmpeg)

@@ -42,8 +42,6 @@ document.querySelectorAll('.tab').forEach(t => (t.onclick = () => showTab(t.data
 if (!HOST || !KEY) {
   document.querySelector('main').innerHTML = '<p class="hint">Link incompleto: apri il link (o il QR) mostrato dal tablet in Studio Live → 📱 Cellulare.</p>';
   setConn('link non valido', 'err');
-} else {
-  showTab(params.get('mode') === 'ctl' ? 'ctl' : 'cam');
 }
 
 // ---------------------------------------------------------------- peer condiviso
@@ -234,7 +232,7 @@ function renderControl() {
   if (!s) return;
   const body = $('#ctlBody');
   const active = document.activeElement;
-  if (active && active.tagName === 'TEXTAREA') return; // non interrompere chi sta scrivendo
+  if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) return; // non interrompere chi sta scrivendo
 
   const status = el('div', { class: 'status' },
     el('span', { class: s.status.live === 'live' ? 'live' : '' }, s.status.live === 'live' ? '● IN DIRETTA' : s.status.live === 'connecting' ? 'connessione…' : 'offline'),
@@ -254,6 +252,21 @@ function renderControl() {
       const row = el('div', { class: 'item' },
         el('span', {}, it.icon), el('span', { class: 'name' }, it.name),
         el('button', { class: it.visible ? 'on' : '', onclick: () => send({ t: 'visible', id: it.id, v: !it.visible }) }, it.visible ? 'Visibile' : 'Nascosto'));
+      if (it.fields) {
+        const labels = { title: 'Nome / titolo', subtitle: 'Ruolo', text: 'Testo che scorre', label: 'Etichetta' };
+        const inputs = Object.entries(it.fields).map(([k, v]) => {
+          const inp = el(k === 'text' ? 'textarea' : 'input', k === 'text' ? {} : { type: 'text', value: v });
+          if (k === 'text') inp.value = v;
+          return [k, inp];
+        });
+        const extra = it.timer ? el('div', { class: 'row' },
+          el('button', { class: it.timer.running ? 'on' : '', onclick: () => send({ t: 'timer', id: it.id, action: 'start' }) }, '▶ Avvia'),
+          el('button', { onclick: () => send({ t: 'timer', id: it.id, action: 'pause' }) }, '⏸ Pausa'),
+          el('button', { onclick: () => send({ t: 'timer', id: it.id, action: 'reset' }) }, '⏮ Azzera')) : null;
+        return el('div', { class: 'fieldbox' }, row, extra,
+          ...inputs.map(([k, inp]) => el('label', {}, labels[k] || k, inp)),
+          el('button', { onclick: () => { send({ t: 'fields', id: it.id, values: Object.fromEntries(inputs.map(([k, inp]) => [k, inp.value])) }); document.activeElement?.blur(); } }, 'Aggiorna'));
+      }
       if (it.type !== 'text') return row;
       const ta = el('textarea', { onfocus: () => { editing = it.id; }, onblur: () => { editing = null; } }, it.text || '');
       return el('div', {}, row, ta, el('button', { onclick: () => { send({ t: 'text', id: it.id, text: ta.value }); ta.blur(); } }, 'Aggiorna testo'));
@@ -278,3 +291,6 @@ function renderControl() {
   }
   body.replaceChildren(status, replay, volley, scenes, overlays);
 }
+
+// Avvio: va fatto alla fine, quando tutto il codice della pagina è pronto.
+if (HOST && KEY) showTab(params.get('mode') === 'ctl' ? 'ctl' : 'cam');

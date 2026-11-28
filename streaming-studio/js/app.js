@@ -8,6 +8,8 @@ import { capabilities, listDevices, fileToDataURL, shrinkImage } from './media.j
 import { initSport } from '../sport/index.js';
 import { initRemote } from '../remote/host.js';
 import { diagnoseRelay } from '../remote/relaycheck.js';
+import { looksLikeImage } from '../remote/external.js';
+import { registerBuiltinOverlays, pickSiteImages } from '../overlays/builtin.js';
 
 const $ = sel => document.querySelector(sel);
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -177,7 +179,7 @@ async function fitNatural(item, type, rt) {
   }
   if (!w || !h) return;
   const [W, H] = dims();
-  const k = item.type === 'image' || item.type === 'imageUrl' ? Math.min(W / w, H / h, 1) : Math.min(W / w, H / h);
+  const k = ['image', 'imageUrl', 'siteImage'].includes(item.type) ? Math.min(W / w, H / h, 1) : Math.min(W / w, H / h);
   item.w = Math.round(w * k);
   item.h = Math.round(h * k);
   item.x = Math.round((W - item.w) / 2);
@@ -282,7 +284,23 @@ async function addSource(type) {
   } else if (type === 'imageUrl' || type === 'webPage') {
     const url = prompt(type === 'imageUrl' ? 'Indirizzo dell\'immagine (https://…):' : 'Indirizzo della pagina di overlay (https://…):', 'https://');
     if (!url || !/^https?:\/\/./.test(url)) return;
-    item = makeItem(type, name, { x: 0, y: 0, w: W, h: H }, { url: url.trim() });
+    // Un indirizzo che non finisce con .png/.jpg/… è quasi sempre una pagina web.
+    if (type === 'imageUrl' && !looksLikeImage(url) && confirm('Questo indirizzo sembra una pagina web, non un\'immagine.\n\nVuoi aggiungerlo come «Pagina web (overlay)»? (Annulla = tienilo come immagine)')) {
+      type = 'webPage';
+    }
+    item = makeItem(type, type === 'webPage' ? TYPES.webPage.label : name, { x: 0, y: 0, w: W, h: H }, { url: url.trim() });
+  } else if (type === 'lowerThird') {
+    item = makeItem(type, name, { x: Math.round(W * 0.05), y: Math.round(H * 0.72) }, { size: Math.round(H / 18) });
+  } else if (type === 'ticker') {
+    item = makeItem(type, name, { x: 0, y: Math.round(H - H / 13), w: W, h: Math.round(H / 13) }, { size: Math.round(H / 26) });
+  } else if (type === 'timer') {
+    item = makeItem(type, name, { x: Math.round(W * 0.4), y: Math.round(H * 0.38) }, { size: Math.round(H / 9) });
+  } else if (type === 'sponsors') {
+    item = makeItem(type, name, { x: Math.round(W * 0.74), y: Math.round(H * 0.04), w: Math.round(W * 0.22), h: Math.round(H * 0.16) });
+  } else if (type === 'siteImage') {
+    const [url] = await pickSiteImages();
+    if (!url) return;
+    item = makeItem(type, decodeURIComponent(url.split('/').pop()).replace(/\.\w+$/, '') || name, { x: 0, y: 0, w: W, h: H }, { url });
   } else if (type === 'volleyScore') {
     item = makeItem(type, name, { x: Math.round(W * 0.03), y: Math.round(H * 0.04) }, { size: Math.round(H / 24) });
   } else if (type === 'color') {
@@ -1109,6 +1127,11 @@ function addItem(type) {
 function init() {
   if (handleRestreamCallback()) return;
   applyLinkConfig();
+  registerBuiltinOverlays(TYPES, {
+    restartItem: it => { ensureRuntime(it, { force: true }); renderSources(); if (selectedId === it.id) renderProps(); save(); },
+    save, toast, shrinkImage, fileToDataURL,
+    refreshProps: it => { if (selectedId === it.id) renderProps(); },
+  });
   sport = initSport({
     TYPES, compositor, programCanvas, getOutStream, getCleanStream, audio, toast, saveBlob,
     getSettings: () => state.settings,
@@ -1117,6 +1140,7 @@ function init() {
   remote = initRemote({
     TYPES, runtimes, state, audio, toast,
     getActiveScene: activeScene, setActiveScene, sceneOf, renderSources, renderProps, save, addItem,
+    restartItem: it => { ensureRuntime(it, { force: true, fresh: false }); renderSources(); renderProps(); save(); },
     getSelectedId: () => selectedId,
     getSport: () => sport,
     getStatus: () => ({ live: liveState, rec: recorder.active }),
