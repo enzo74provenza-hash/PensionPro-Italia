@@ -149,6 +149,7 @@
           <label>Servizio
             <select name="rtmpPreset">
               <option value="custom">Personalizzato</option>
+              <option value="restream">Restream (multistreaming)</option>
               <option value="youtube">YouTube</option>
               <option value="twitch">Twitch</option>
               <option value="facebook">Facebook</option>
@@ -156,6 +157,10 @@
           </label>
           <label>Server RTMP <input name="rtmpUrl" type="text" placeholder="rtmp://a.rtmp.youtube.com/live2"></label>
           <label>Chiave stream <input name="streamKey" type="password" autocomplete="off"></label>
+          <div class="restream-box">
+            <button type="button" class="small-btn" id="btnRestream">🔗 Collega account Restream</button>
+            <span class="muted small" id="restreamStatus">Accedi a Restream e la chiave viene inserita da sola (serve il relay configurato per Restream).</span>
+          </div>
           <p class="muted small">Il relay (cartella <code>relay/</code>) riceve il video dal tablet e lo inoltra con ffmpeg al servizio RTMP.</p>
         </div>
       </div>

@@ -68,6 +68,31 @@ L'indirizzo del tunnel cambia a ogni avvio: ogni volta riscansiona il QR (la chi
 Su iPad il QR si apre in Safari: se usi l'app dalla schermata Home, che ha impostazioni separate,
 inserisci URL e token a mano copiandoli dalla finestra del relay.
 
+### Restream (multistreaming su più piattaforme)
+
+Restream riceve la tua diretta e la rilancia insieme su YouTube, Twitch, Facebook, LinkedIn ecc.
+Anche Restream si usa tramite il relay.
+
+**Modo semplice, chiave a mano:** in ⚙ Impostazioni → Diretta scegli Servizio **Restream**
+(il server `rtmp://live.restream.io/live` si compila da solo) e incolla la chiave stream che trovi
+su restream.io nella sezione *Stream settings / Impostazioni stream*.
+
+**Modo automatico, «Collega account Restream»:** accedi con il tuo account e la chiave viene
+inserita da sola. Va preparato una volta:
+
+1. Su https://developers.restream.io accedi con il tuo account Restream e crea una nuova applicazione.
+2. Come **Redirect URI** indica l'indirizzo esatto dell'app, ad esempio
+   `https://enzo74provenza-hash.github.io/PensionPro-Italia/` (con la barra finale).
+3. Abilita il permesso di lettura della chiave di stream (*Stream Key – read*) e, se c'è, quello del profilo.
+4. Copia **Client ID** e **Client Secret**. Al primo avvio di `Avvia relay Studio Live.bat` lo script
+   te li chiede e li salva in `relay\restream.json`, che non finisce mai su GitHub.
+   In alternativa usa le variabili `RESTREAM_CLIENT_ID` e `RESTREAM_CLIENT_SECRET`.
+5. Nell'app, con il relay collegato: ⚙ Impostazioni → Diretta → **🔗 Collega account Restream**,
+   accedi e autorizza. Torna a Studio Live: chiave e server sono già inseriti, quindi salva.
+
+Il Client Secret resta sul tuo PC: lo scambio con Restream lo fa il relay, e all'app arriva solo la
+chiave di stream. Per cambiare credenziali cancella `restream.json` e riavvia lo script.
+
 ### Relay RTMP manuale (YouTube, Twitch, Facebook…)
 
 Sul PC o server serve Node.js 18+ e ffmpeg:
@@ -114,6 +139,7 @@ streaming-studio/
     ├── server.js                    relay WebSocket → RTMP (Node + ffmpeg)
     ├── Avvia relay Studio Live.bat  avvio con doppio clic su Windows
     ├── avvia-relay.ps1              installa, avvia relay + tunnel, mostra il QR
+    ├── restream.js                  collegamento account Restream (OAuth)
     └── qr.js                        stampa il codice QR di configurazione
 ```
 

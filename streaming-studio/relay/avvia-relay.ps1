@@ -40,7 +40,7 @@ function Install-IfMissing($command, $wingetId, $label) {
 
 Write-Host ''
 Write-Host '  ======================================' -ForegroundColor Magenta
-Write-Host '        STUDIO LIVE  -  RELAY YOUTUBE    ' -ForegroundColor Magenta
+Write-Host '        STUDIO LIVE  -  RELAY RTMP       ' -ForegroundColor Magenta
 Write-Host '  ======================================' -ForegroundColor Magenta
 
 # 1. Programmi necessari
@@ -65,6 +65,26 @@ if (Test-Path $TokenFile) {
     $chars = 'abcdefghijkmnpqrstuvwxyz23456789'.ToCharArray()
     $Token = -join (1..20 | ForEach-Object { $chars | Get-Random })
     Set-Content -Path $TokenFile -Value $Token -NoNewline
+}
+
+# 3b. Collegamento account Restream (facoltativo, chiesto solo la prima volta)
+$RestreamFile = Join-Path $PSScriptRoot 'restream.json'
+if (-not (Test-Path $RestreamFile)) {
+    Write-Step 'Collegamento account Restream (facoltativo)'
+    Write-Host '  Serve un''app gratuita su https://developers.restream.io (vedi README):'
+    Write-Host "  come Redirect URI indica:  $AppUrl" -ForegroundColor White
+    $answer = Read-Host '  Vuoi configurarlo adesso? (s/N)'
+    if ($answer -match '^[sSyY]') {
+        $clientId = (Read-Host '  Client ID').Trim()
+        $clientSecret = (Read-Host '  Client Secret').Trim()
+        if ($clientId -and $clientSecret) {
+            @{ clientId = $clientId; clientSecret = $clientSecret } | ConvertTo-Json | Set-Content -Path $RestreamFile -Encoding UTF8
+            Write-Host '  [ok] Restream configurato' -ForegroundColor Green
+        }
+    } else {
+        '{}' | Set-Content -Path $RestreamFile -Encoding UTF8
+        Write-Host '  Saltato. Per configurarlo in futuro cancella il file restream.json e riavvia.' -ForegroundColor DarkGray
+    }
 }
 
 # 4. Avvio del relay in una finestra separata (li' vedi i messaggi di ffmpeg)
@@ -129,8 +149,8 @@ Write-Host "     URL del relay:    $RelayUrl" -ForegroundColor White
 Write-Host "     Token del relay:  $Token" -ForegroundColor White
 Write-Host '     (il link completo e'' stato copiato negli appunti)' -ForegroundColor DarkGray
 Write-Host ''
-Write-Host '  2) Nell''app: Impostazioni > Diretta > Servizio: YouTube,' -ForegroundColor Yellow
-Write-Host '     incolla la chiave stream di YouTube Studio e salva.' -ForegroundColor Yellow
+Write-Host '  2) Nell''app: Impostazioni > Diretta > tocca "Collega account Restream"' -ForegroundColor Yellow
+Write-Host '     (se configurato) oppure scegli il servizio e incolla la chiave stream.' -ForegroundColor Yellow
 Write-Host '  3) Tocca "Avvia diretta". I messaggi di ffmpeg appaiono nella' -ForegroundColor Yellow
 Write-Host '     finestra "Studio Live - Relay".' -ForegroundColor Yellow
 Write-Host ''
