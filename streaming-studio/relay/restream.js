@@ -27,6 +27,8 @@ const SESSION_TTL = 10 * 60 * 1000;
 
 const sessions = new Map(); // id -> { created, result }
 
+export function restreamEnabled(dir) { return loadConfig(dir).enabled; }
+
 function loadConfig(dir) {
   let file = {};
   try { file = JSON.parse(fs.readFileSync(path.join(dir, 'restream.json'), 'utf8').replace(/^\uFEFF/, '')); /* PowerShell aggiunge il BOM */ } catch { /* assente */ }

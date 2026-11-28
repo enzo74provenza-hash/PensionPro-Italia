@@ -43,6 +43,8 @@ function drawFit(ctx, src, sw, sh, item, fit) {
   }
 }
 
+import { diagnoseRelay } from './relaycheck.js';
+
 export function registerExternalTypes(TYPES, { getSettings }) {
   TYPES.imageUrl = {
     label: 'Immagine da link', icon: '🔗', desc: 'Overlay PNG/GIF da un indirizzo web, aggiornato da solo',
@@ -141,10 +143,19 @@ export function registerExternalTypes(TYPES, { getSettings }) {
             old?.close?.();
           } catch { /* fotogramma non valido */ }
         };
-        ws.onclose = e => {
+        let opened = false;
+        ws.addEventListener('open', () => { opened = true; });
+        ws.onclose = async e => {
           if (rt.closed) return;
-          setStatus(e.reason || 'Relay disconnesso: nuovo tentativo…');
-          setTimeout(() => { if (!rt.closed) connect(); }, 4000);
+          let msg = e.reason;
+          if (!msg) {
+            // Chiusura senza motivo: si chiede al relay cosa non va.
+            setStatus('Verifico il relay…');
+            const d = await diagnoseRelay(getSettings(), 'overlay');
+            msg = d.ok ? (opened ? 'Connessione con il relay interrotta: nuovo tentativo…' : 'Il relay non ha accettato la pagina: nuovo tentativo…') : d.message;
+          }
+          setStatus(msg);
+          setTimeout(() => { if (!rt.closed) connect(); }, 5000);
         };
       };
       connect();

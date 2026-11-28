@@ -7,6 +7,7 @@ import { Recorder, WhipPublisher, RelayPublisher, WakeLock } from './output.js';
 import { capabilities, listDevices, fileToDataURL, shrinkImage } from './media.js';
 import { initSport } from '../sport/index.js';
 import { initRemote } from '../remote/host.js';
+import { diagnoseRelay } from '../remote/relaycheck.js';
 
 const $ = sel => document.querySelector(sel);
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -890,6 +891,14 @@ function bindUI() {
   form.streamMode.onchange = showMode;
   form.rtmpPreset.onchange = () => { const u = RTMP_PRESETS[form.rtmpPreset.value]; if (u) form.rtmpUrl.value = u; };
   $('#btnRestream').onclick = connectRestream;
+  $('#btnCheckRelay').onclick = async () => {
+    const out = $('#relayCheck');
+    out.style.color = '';
+    out.textContent = 'Verifica in corso…';
+    const r = await diagnoseRelay({ relayUrl: form.relayUrl.value, relayToken: form.relayToken.value }, 'overlay');
+    out.textContent = (r.ok ? '✅ ' : '⚠ ') + r.message;
+    out.style.color = r.ok ? '#7ee2a8' : '#ffb4b6';
+  };
   form.whipPreset.onchange = () => { const u = WHIP_PRESETS[form.whipPreset.value]; if (u) form.whipUrl.value = u; };
   settingsDlg.addEventListener('close', () => { if (settingsDlg.returnValue === 'save') applySettings(); });
 

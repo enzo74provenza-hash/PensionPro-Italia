@@ -131,8 +131,27 @@ $RelayUrl = ($PublicUrl -replace '^https://', 'wss://') + '/relay'
 $ConfigLink = $AppUrl + '#relay=' + [uri]::EscapeDataString($RelayUrl) + '&token=' + [uri]::EscapeDataString($Token)
 try { Set-Clipboard -Value $ConfigLink } catch { }
 
-# Il tunnel puo' impiegare qualche secondo a diventare raggiungibile
-Start-Sleep -Seconds 3
+# Il tunnel puo' impiegare qualche secondo a diventare raggiungibile: lo verifico
+Write-Step 'Verifico che il relay sia raggiungibile da internet'
+$health = $null
+for ($i = 0; $i -lt 30; $i++) {
+    try {
+        $health = Invoke-RestMethod -Uri "$PublicUrl/health?token=$Token" -TimeoutSec 5
+        if ($health.app -eq 'studio-live-relay') { break }
+    } catch { }
+    $health = $null
+    Start-Sleep -Seconds 2
+}
+if ($health) {
+    Write-Host '  [ok] Relay raggiungibile attraverso il tunnel' -ForegroundColor Green
+    if (-not $health.browser) { Write-Host '  [!] Edge/Chrome non trovato: le sorgenti "Pagina web" non funzioneranno' -ForegroundColor Yellow }
+    if (-not $health.puppeteer) { Write-Host '  [!] Componente pagine web mancante: riavvia lo script' -ForegroundColor Yellow }
+    Start-Sleep -Seconds 1
+} else {
+    Write-Host '  [!] Il tunnel non risponde ancora. Aspetta un minuto prima di usarlo;' -ForegroundColor Yellow
+    Write-Host '      se il problema resta, chiudi tutto e riavvia questo file.' -ForegroundColor Yellow
+    Start-Sleep -Seconds 4
+}
 
 Clear-Host
 Write-Host ''
