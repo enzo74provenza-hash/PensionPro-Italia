@@ -27,7 +27,9 @@ jobs:
         run: |
           mkdir -p _site
           cp -r streaming-studio/index.html streaming-studio/sw.js streaming-studio/manifest.webmanifest \
-                streaming-studio/css streaming-studio/js streaming-studio/icons streaming-studio/sport streaming-studio/remote _site/
+                streaming-studio/css streaming-studio/js streaming-studio/icons streaming-studio/sport streaming-studio/remote streaming-studio/overlays streaming-studio/media _site/
+          # Elenco delle immagini della cartella media (usato dall'app per «Immagine del sito»)
+          (cd _site/media && find . -maxdepth 1 -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.webp' -o -iname '*.svg' \) -printf '%f\n' | sort | jq -R . | jq -s . > index.json && cat index.json)
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

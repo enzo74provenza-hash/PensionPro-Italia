@@ -135,7 +135,7 @@ export const TYPES = {
   },
 
   text: {
-    label: 'Testo', icon: '🔤', desc: 'Titoli, sottopancia, {ora} e {data}',
+    label: 'Testo', icon: '🔤', desc: 'Titoli e scritte libere, {ora} e {data}',
     keepAspect: true,
     autoSize: true,
     available: () => true,
