@@ -1,17 +1,18 @@
 // Replay istantaneo e highlights.
 //
-// ReplayBuffer registra continuamente l'uscita di programma in segmenti
-// indipendenti (ogni segmento è un file video valido). Per un replay degli
-// ultimi N secondi si prendono la coda del segmento precedente e la parte già
-// registrata di quello corrente. Un highlight conserva i riferimenti ai suoi
-// segmenti, quindi resta disponibile anche quando il buffer va avanti.
+// ReplayBuffer registra continuamente il feed pulito in segmenti indipendenti
+// (ogni segmento è un file video valido). I segmenti si SOVRAPPONGONO: il nuovo
+// parte 15 s prima che il vecchio si fermi, così c'è sempre un unico file che
+// contiene almeno gli ultimi 10 s e il replay non ha raccordi né buchi.
+// Un highlight conserva il riferimento al suo file, quindi resta disponibile
+// anche quando il buffer va avanti.
 import { pickMime, pickReplayMime } from '../js/output.js';
 
 export class ReplayBuffer {
-  constructor({ segmentSeconds = 40 } = {}) {
+  constructor({ segmentSeconds = 40, overlapSeconds = 15 } = {}) {
     this.segmentSeconds = segmentSeconds;
-    this.prev = null;
-    this.cur = null;
+    this.overlapSeconds = overlapSeconds;
+    this.segments = []; // dal più vecchio al più recente
     this.active = false;
     this.timer = null;
   }
@@ -23,17 +24,18 @@ export class ReplayBuffer {
     this.ab = audioBitrate;
     this.mime = pickReplayMime();
     this.active = true;
-    this.cur = this._newSegment();
+    this.segments = [this._newSegment()];
     this.timer = setInterval(() => this._rotate(), this.segmentSeconds * 1000);
   }
 
   stop() {
     this.active = false;
     clearInterval(this.timer);
-    for (const s of [this.prev, this.cur]) if (s && s.rec.state !== 'inactive') { s.end = performance.now(); s.rec.stop(); }
-    this.prev = null;
-    this.cur = null;
+    for (const s of this.segments) this._stopSegment(s);
+    this.segments = [];
   }
+
+  get cur() { return this.segments[this.segments.length - 1] || null; }
 
   _newSegment() {
     const rec = new MediaRecorder(this.stream, {
@@ -47,26 +49,41 @@ export class ReplayBuffer {
     return seg;
   }
 
+  _stopSegment(seg) {
+    if (seg.rec.state !== 'inactive') { seg.end = performance.now(); seg.rec.stop(); }
+  }
+
   _rotate() {
     if (!this.active) return;
     const old = this.cur;
-    this.cur = this._newSegment(); // il nuovo parte prima di fermare il vecchio: nessun buco
-    old.end = performance.now();
-    old.rec.stop();
-    this.prev = old;
+    this.segments.push(this._newSegment());
+    // Il vecchio continua ancora per un po': copre i primi secondi del nuovo.
+    setTimeout(() => this._stopSegment(old), this.overlapSeconds * 1000);
+    // Bastano gli ultimi tre segmenti (gli highlight tengono i propri file).
+    while (this.segments.length > 3) this.segments.shift();
   }
 
-  // Secondi disponibili per il replay.
+  _age(seg, now = performance.now()) { return ((seg.end ?? now) - seg.start) / 1000; }
+
+  // Secondi disponibili per il replay (il segmento più lungo ancora in registrazione).
   get available() {
-    if (!this.cur) return 0;
-    const from = this.prev ? this.prev.start : this.cur.start;
-    return (performance.now() - from) / 1000;
+    const now = performance.now();
+    return Math.max(0, ...this.segments.filter(s => !s.end).map(s => this._age(s, now)));
+  }
+
+  // Il segmento in registrazione più recente che contiene almeno `seconds` secondi;
+  // se nessuno basta, quello più lungo.
+  _pick(seconds) {
+    const live = this.segments.filter(s => !s.end);
+    if (!live.length) return null;
+    const enough = live.filter(s => this._age(s) >= seconds + 0.3);
+    return enough.length ? enough[enough.length - 1] : live[0];
   }
 
   // Come clip(), ma prima chiede al registratore i dati non ancora consegnati
   // (con l'MP4 arrivano a blocchi di alcuni secondi: senza questo mancherebbe la fine dell'azione).
   async clipFresh(seconds) {
-    const seg = this.cur;
+    const seg = this._pick(seconds);
     if (seg && seg.rec.state === 'recording') {
       await new Promise(resolve => {
         const t = setTimeout(resolve, 600);
@@ -74,24 +91,17 @@ export class ReplayBuffer {
         try { seg.rec.requestData(); } catch { clearTimeout(t); resolve(); }
       });
     }
-    return this.clip(seconds);
+    return this.clip(seconds, seg);
   }
 
-  // Parti da riprodurre per gli ultimi `seconds` secondi: [{ blob, from, to }]
-  clip(seconds) {
-    if (!this.cur) return [];
+  // Un'unica parte con gli ultimi `seconds` secondi: [{ blob, from, to, len }]
+  clip(seconds, seg = this._pick(seconds)) {
+    if (!seg) return [];
     const now = performance.now();
-    const from = now - seconds * 1000;
-    const parts = [];
-    for (const seg of [this.prev, this.cur]) {
-      if (!seg) continue;
-      const segEnd = seg.end ?? now;
-      if (segEnd <= from) continue;
-      const done = seg.end && seg.rec.state === 'inactive';
-      const blob = done ? (seg.blob ||= new Blob(seg.chunks, { type: seg.type })) : new Blob(seg.chunks, { type: seg.type });
-      parts.push({ blob, from: Math.max(0, (Math.max(from, seg.start) - seg.start) / 1000), to: (segEnd - seg.start) / 1000 });
-    }
-    return parts;
+    const age = this._age(seg, now);
+    const blob = new Blob(seg.chunks, { type: seg.type });
+    const len = Math.min(seconds, age);
+    return [{ blob, from: Math.max(0, age - len), to: age, len }];
   }
 }
 
@@ -135,10 +145,10 @@ export class ClipPlayer {
     el.load();
     await once(el, 'loadedmetadata');
     if (token !== this._token) return;
-    // Se il file contiene meno di quanto previsto (dati ancora in arrivo), si allinea la
-    // fine della clip all'ultimo fotogramma disponibile, mantenendone la durata.
-    if (isFinite(el.duration) && el.duration > 0 && el.duration < p.to - 0.3) {
-      const len = p.to - p.from;
+    // Si usa la durata reale del file (quando il browser la conosce): la clip finisce
+    // sull'ultimo fotogramma disponibile e dura esattamente quanto richiesto.
+    if (isFinite(el.duration) && el.duration > 0) {
+      const len = p.len ?? (p.to - p.from);
       p = { ...p, to: el.duration, from: Math.max(0, el.duration - len) };
     }
     if (p.from > 0.05) {
