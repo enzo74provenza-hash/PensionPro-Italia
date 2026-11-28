@@ -1,0 +1,99 @@
+# Studio Live — regia di streaming per tablet
+
+App di regia in stile OBS che gira **nel browser del tablet** (iPad o Android) e si
+installa sulla schermata Home come un'app (PWA). Non richiede app store né compilazione.
+
+## Funzioni
+
+- **Scene** multiple con transizioni (dissolvenza o taglio) e cambio scena con un tocco
+- **Sorgenti**: fotocamera anteriore/posteriore, file video (con audio), immagini/loghi,
+  testo (con `{ora}` e `{data}` che si aggiornano da soli), riquadri colorati o sfumati,
+  condivisione schermo (dove il browser la supporta)
+- **Editor touch** sull'anteprima: trascina per spostare, angoli per ridimensionare,
+  pizzico a due dita, calamita su bordi e centro, blocca/nascondi le sorgenti
+- **Mixer audio** con vu-meter, volume e muto per microfono e sorgenti video; monitor in cuffia
+- **Diretta** via WHIP (WebRTC) oppure via **relay RTMP** verso YouTube, Twitch o Facebook
+- **Registrazione locale** (MP4 su iPad/Safari, WebM o MP4 su Android/Chrome) e istantanee PNG
+- Uscita 480p/720p/1080p o **verticale 9:16**, 24/30/60 fps, bitrate regolabile
+- Schermo sempre acceso durante la diretta, configurazione salvata sul dispositivo, uso offline
+
+## Requisiti del tablet
+
+| | iPad | Android |
+|---|---|---|
+| Browser | Safari (iPadOS 16.4 o successivo) | Chrome 100 o successivo |
+| Fotocamera, microfono, registrazione | ✅ | ✅ |
+| Diretta WHIP | ✅ | ✅ |
+| Condivisione schermo | ❌ (limite di iPadOS) | ❌ su quasi tutti i tablet |
+
+La pagina **deve essere aperta in HTTPS**, altrimenti il browser blocca fotocamera e microfono.
+
+## 1. Aprire l'app sul tablet
+
+**Opzione A, GitHub Pages (consigliata):** dopo il merge su `main` va in Settings → Pages
+e scegli come sorgente **GitHub Actions**. Il workflow `studio-live-pages.yml` pubblica
+l'app su `https://<utente>.github.io/<repository>/`. Aprila dal tablet, poi
+**Condividi → Aggiungi alla schermata Home** (iPad) oppure **⋮ → Installa app** (Android).
+
+**Opzione B, dal relay:** il server relay serve anche l'app (vedi sotto).
+
+## 2. Andare in diretta
+
+Un browser non può inviare RTMP direttamente, quindi ci sono due modalità
+(⚙ Impostazioni → Diretta).
+
+### WHIP (diretto dal tablet, senza server)
+
+Inserisci l'URL WHIP e il token forniti dal servizio. Funziona con:
+- **Twitch** (beta): scegli il preset «Twitch»; il token è la tua chiave di stream
+- **Cloudflare Stream**, Dolby.io/Millicast, LiveKit, Ant Media
+- un server **MediaMTX** tuo, che può anche rilanciare in RTMP verso YouTube
+- **OBS Studio 30+** su un PC, come sorgente WHIP
+
+### Relay RTMP (YouTube, Twitch, Facebook…)
+
+Sul PC o server serve Node.js 18+ e ffmpeg:
+
+```bash
+cd streaming-studio/relay
+npm install
+RELAY_TOKEN=una-password-lunga TLS_CERT=cert.pem TLS_KEY=key.pem npm start
+```
+
+Poi, nelle impostazioni dell'app:
+- URL del relay: `wss://indirizzo-del-server:8443/relay`
+- Token del relay: lo stesso `RELAY_TOKEN`
+- Servizio, server RTMP e chiave stream del tuo canale
+
+Il relay riceve il video dal tablet via WebSocket e lo ricodifica in H.264/AAC con
+ffmpeg verso il server RTMP. Se non hai un certificato, puoi esporre il relay
+(avviato senza TLS sulla porta 8080) tramite un tunnel HTTPS come Cloudflare Tunnel
+(`cloudflared tunnel --url http://localhost:8080`) e usare l'indirizzo `wss://…/relay`
+che ottieni. In quel caso puoi aprire l'app direttamente dallo stesso indirizzo.
+
+## Consigli
+
+- Usa il Wi-Fi, con un upload stabile di almeno 1,5 volte il bitrate video
+- Su iPad tieni l'app in primo piano: se la chiudi o cambi app, il sistema sospende la diretta
+- 720p a 30 fps e 2500 kbps è un buon compromesso per la maggior parte dei tablet
+- La chiave di stream resta salvata solo nel browser del tablet
+- I file video aggiunti come sorgente vanno riselezionati dopo aver riaperto l'app
+
+## Struttura
+
+```
+streaming-studio/
+├── index.html, css/, icons/, manifest.webmanifest, sw.js
+├── js/
+│   ├── app.js         interfaccia, scene, sorgenti, impostazioni
+│   ├── compositor.js  composizione delle scene sul canvas e transizioni
+│   ├── sources.js     tipi di sorgente (fotocamera, testo, immagine…)
+│   ├── editor.js      interazione touch sull'anteprima
+│   ├── audio.js       mixer Web Audio e vu-meter
+│   ├── output.js      registrazione, WHIP, relay, blocco schermo
+│   └── media.js       accesso a fotocamere e file
+└── relay/server.js    relay WebSocket → RTMP (Node + ffmpeg)
+```
+
+Per provarlo in locale su un computer: `cd relay && npm install && npm start`, poi apri
+`http://localhost:8080` (su localhost il browser permette la fotocamera anche senza HTTPS).

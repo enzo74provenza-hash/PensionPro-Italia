@@ -1,0 +1,257 @@
+// Tipi di sorgente: definizione, creazione del runtime e disegno sul canvas.
+import { acquireCamera, capabilities, loadImage } from './media.js';
+
+const pad = n => String(n).padStart(2, '0');
+
+function expandTokens(text) {
+  if (!text.includes('{')) return text;
+  const d = new Date();
+  return text
+    .replaceAll('{ora}', `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`)
+    .replaceAll('{data}', d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }));
+}
+
+function makeVideoEl({ muted = true, loop = false } = {}) {
+  const v = document.createElement('video');
+  v.muted = muted;
+  v.loop = loop;
+  v.playsInline = true;
+  v.setAttribute('playsinline', '');
+  v.autoplay = true;
+  return v;
+}
+
+// Disegna un elemento multimediale nel box dell'item secondo la modalità di adattamento.
+function drawMedia(ctx, el, srcW, srcH, item, { fit = 'cover', mirror = false } = {}) {
+  if (!srcW || !srcH) return;
+  const { x, y, w, h } = item;
+  let sx = 0, sy = 0, sw = srcW, sh = srcH, dx = x, dy = y, dw = w, dh = h;
+  const sr = srcW / srcH, dr = w / h;
+  if (fit === 'cover') {
+    if (sr > dr) { sw = srcH * dr; sx = (srcW - sw) / 2; }
+    else { sh = srcW / dr; sy = (srcH - sh) / 2; }
+  } else if (fit === 'contain') {
+    if (sr > dr) { dh = w / sr; dy = y + (h - dh) / 2; }
+    else { dw = h * sr; dx = x + (w - dw) / 2; }
+  }
+  if (mirror) {
+    ctx.save();
+    ctx.translate(dx + dw, dy);
+    ctx.scale(-1, 1);
+    ctx.drawImage(el, sx, sy, sw, sh, 0, 0, dw, dh);
+    ctx.restore();
+  } else {
+    ctx.drawImage(el, sx, sy, sw, sh, dx, dy, dw, dh);
+  }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+const fitOptions = [['cover', 'Riempi (ritaglia)'], ['contain', 'Adatta (bande)'], ['stretch', 'Estendi']];
+
+export const TYPES = {
+  camera: {
+    label: 'Fotocamera', icon: '📷', desc: 'Fotocamera anteriore o posteriore',
+    keepAspect: true,
+    available: () => capabilities.getUserMedia,
+    defaults: () => ({ deviceId: '', facingMode: 'user', resolution: '1280x720', mirror: false, fit: 'cover' }),
+    async create(item) {
+      const handle = await acquireCamera(item.settings);
+      const el = makeVideoEl();
+      el.srcObject = handle.stream;
+      await el.play().catch(() => {});
+      const track = handle.stream.getVideoTracks()[0];
+      return { el, release: () => { el.srcObject = null; handle.release(); }, track };
+    },
+    size: rt => [rt.el.videoWidth, rt.el.videoHeight],
+    draw(ctx, item, rt) { drawMedia(ctx, rt.el, rt.el.videoWidth, rt.el.videoHeight, item, item.settings); },
+  },
+
+  screen: {
+    label: 'Schermo', icon: '🖥', desc: 'Condivisione schermo (dove supportata)',
+    keepAspect: true,
+    available: () => capabilities.getDisplayMedia,
+    defaults: () => ({ fit: 'contain', audio: true }),
+    needsGesture: true,
+    async create(item, { audio }) {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: !!item.settings.audio });
+      const el = makeVideoEl();
+      el.srcObject = stream;
+      await el.play().catch(() => {});
+      const rt = { el, release: () => { audio.remove(item.id); stream.getTracks().forEach(t => t.stop()); el.srcObject = null; } };
+      if (stream.getAudioTracks().length) {
+        rt.audioChannel = audio.addStream(item.id, item.name, stream, item.audio);
+      }
+      stream.getVideoTracks()[0].addEventListener('ended', () => { rt.error = 'Condivisione terminata'; rt.onerror?.(); });
+      return rt;
+    },
+    size: rt => [rt.el.videoWidth, rt.el.videoHeight],
+    draw(ctx, item, rt) { drawMedia(ctx, rt.el, rt.el.videoWidth, rt.el.videoHeight, item, item.settings); },
+  },
+
+  image: {
+    label: 'Immagine', icon: '🖼', desc: 'Logo, sfondo, banner (PNG/JPG/GIF)',
+    keepAspect: true,
+    file: 'image/*',
+    available: () => true,
+    defaults: () => ({ src: '', fit: 'stretch' }),
+    async create(item) {
+      if (!item.settings.src) throw new Error('Nessuna immagine selezionata');
+      const el = await loadImage(item.settings.src);
+      return { el, release() {} };
+    },
+    size: rt => [rt.el.naturalWidth, rt.el.naturalHeight],
+    draw(ctx, item, rt) { drawMedia(ctx, rt.el, rt.el.naturalWidth, rt.el.naturalHeight, item, item.settings); },
+  },
+
+  video: {
+    label: 'File video', icon: '🎞', desc: 'Video dal dispositivo, con audio',
+    keepAspect: true,
+    file: 'video/*',
+    available: () => true,
+    defaults: () => ({ fileName: '', loop: true, fit: 'contain' }),
+    async create(item, { audio, files }) {
+      const file = files.get(item.id);
+      if (!file) throw new Error('Riseleziona il file video');
+      const url = URL.createObjectURL(file);
+      const el = makeVideoEl({ muted: false, loop: item.settings.loop });
+      el.src = url;
+      const rt = { el, release: () => { audio.remove(item.id); el.pause(); el.removeAttribute('src'); el.load(); URL.revokeObjectURL(url); } };
+      rt.audioChannel = audio.addElement(item.id, item.name, el, item.audio);
+      await el.play().catch(() => {});
+      return rt;
+    },
+    size: rt => [rt.el.videoWidth, rt.el.videoHeight],
+    draw(ctx, item, rt) { drawMedia(ctx, rt.el, rt.el.videoWidth, rt.el.videoHeight, item, item.settings); },
+  },
+
+  text: {
+    label: 'Testo', icon: '🔤', desc: 'Titoli, sottopancia, {ora} e {data}',
+    keepAspect: true,
+    autoSize: true,
+    available: () => true,
+    defaults: () => ({
+      text: 'Il tuo testo', font: 'system-ui, sans-serif', size: 64, color: '#ffffff', bold: true,
+      align: 'left', bg: '#000000', bgOn: false, bgPad: 20, outline: 0, outlineColor: '#000000', shadow: true,
+    }),
+    async create() { return { release() {} }; },
+    measure(ctx, item) {
+      const s = item.settings;
+      ctx.font = `${s.bold ? '700' : '400'} ${s.size}px ${s.font}`;
+      const lines = expandTokens(s.text || ' ').split('\n');
+      const lh = s.size * 1.2;
+      const pad = s.bgOn ? s.bgPad : 0;
+      const w = Math.max(...lines.map(l => ctx.measureText(l).width), 1) + pad * 2;
+      const h = lines.length * lh + pad * 2;
+      return { lines, lh, pad, w, h };
+    },
+    draw(ctx, item) {
+      const s = item.settings;
+      const m = this.measure(ctx, item);
+      // Mantiene il box allineato al contenuto (ancorato in alto a sinistra).
+      item.w = m.w; item.h = m.h;
+      if (s.bgOn) {
+        ctx.fillStyle = s.bg;
+        roundRect(ctx, item.x, item.y, m.w, m.h, Math.min(16, s.size / 4));
+        ctx.fill();
+      }
+      ctx.textBaseline = 'top';
+      ctx.textAlign = s.align;
+      const ax = s.align === 'center' ? item.x + m.w / 2 : s.align === 'right' ? item.x + m.w - m.pad : item.x + m.pad;
+      if (s.shadow) { ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = s.size / 8; ctx.shadowOffsetY = s.size / 20; }
+      m.lines.forEach((line, i) => {
+        const ly = item.y + m.pad + i * m.lh + (m.lh - s.size) / 2;
+        if (s.outline > 0) {
+          ctx.lineWidth = s.outline * 2;
+          ctx.strokeStyle = s.outlineColor;
+          ctx.lineJoin = 'round';
+          ctx.strokeText(line, ax, ly);
+        }
+        ctx.fillStyle = s.color;
+        ctx.fillText(line, ax, ly);
+      });
+      ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    },
+  },
+
+  color: {
+    label: 'Colore / riquadro', icon: '🟦', desc: 'Sfondo pieno o fascia colorata',
+    keepAspect: false,
+    available: () => true,
+    defaults: () => ({ color: '#1b2233', color2: '#2b1b3a', gradient: false, radius: 0 }),
+    async create() { return { release() {} }; },
+    draw(ctx, item) {
+      const s = item.settings;
+      if (s.gradient) {
+        const g = ctx.createLinearGradient(item.x, item.y, item.x + item.w, item.y + item.h);
+        g.addColorStop(0, s.color);
+        g.addColorStop(1, s.color2);
+        ctx.fillStyle = g;
+      } else ctx.fillStyle = s.color;
+      if (s.radius > 0) { roundRect(ctx, item.x, item.y, item.w, item.h, s.radius); ctx.fill(); }
+      else ctx.fillRect(item.x, item.y, item.w, item.h);
+    },
+  },
+};
+
+// Campi del pannello Proprietà specifici per tipo.
+export function typeFields(type) {
+  switch (type) {
+    case 'camera': return [
+      { key: 'deviceId', label: 'Dispositivo', type: 'device', kind: 'videoinput', restart: true },
+      { key: 'resolution', label: 'Risoluzione fotocamera', type: 'select', restart: true,
+        options: [['640x480', '640×480'], ['1280x720', '1280×720'], ['1920x1080', '1920×1080']] },
+      { key: 'mirror', label: 'Specchia immagine', type: 'checkbox' },
+      { key: 'fit', label: 'Adattamento', type: 'select', options: fitOptions },
+      { type: 'flip' },
+    ];
+    case 'screen': return [
+      { key: 'fit', label: 'Adattamento', type: 'select', options: fitOptions },
+      { key: 'audio', label: 'Cattura anche l\'audio', type: 'checkbox' },
+      { type: 'restart', label: 'Avvia / riavvia condivisione' },
+    ];
+    case 'image': return [
+      { key: 'fit', label: 'Adattamento', type: 'select', options: fitOptions },
+      { type: 'file', label: 'Cambia immagine…' },
+    ];
+    case 'video': return [
+      { key: 'loop', label: 'Ripeti in loop', type: 'checkbox', restart: true },
+      { key: 'fit', label: 'Adattamento', type: 'select', options: fitOptions },
+      { type: 'file', label: 'Cambia video…' },
+      { type: 'playback' },
+    ];
+    case 'text': return [
+      { key: 'text', label: 'Testo ({ora} e {data} si aggiornano da soli)', type: 'textarea' },
+      { key: 'font', label: 'Carattere', type: 'select', options: [
+        ['system-ui, sans-serif', 'Sistema'], ['Georgia, serif', 'Serif'], ['"Courier New", monospace', 'Monospazio'],
+        ['Impact, "Arial Black", sans-serif', 'Impatto'], ['"Trebuchet MS", sans-serif', 'Trebuchet'],
+      ] },
+      { key: 'size', label: 'Dimensione', type: 'range', min: 12, max: 240, step: 1 },
+      { key: 'color', label: 'Colore testo', type: 'color' },
+      { key: 'bold', label: 'Grassetto', type: 'checkbox' },
+      { key: 'shadow', label: 'Ombra', type: 'checkbox' },
+      { key: 'align', label: 'Allineamento', type: 'select', options: [['left', 'Sinistra'], ['center', 'Centro'], ['right', 'Destra']] },
+      { key: 'outline', label: 'Contorno', type: 'range', min: 0, max: 12, step: 1 },
+      { key: 'outlineColor', label: 'Colore contorno', type: 'color' },
+      { key: 'bgOn', label: 'Sfondo dietro al testo', type: 'checkbox' },
+      { key: 'bg', label: 'Colore sfondo', type: 'color' },
+      { key: 'bgPad', label: 'Margine sfondo', type: 'range', min: 0, max: 80, step: 1 },
+    ];
+    case 'color': return [
+      { key: 'color', label: 'Colore', type: 'color' },
+      { key: 'gradient', label: 'Sfumatura', type: 'checkbox' },
+      { key: 'color2', label: 'Secondo colore', type: 'color' },
+      { key: 'radius', label: 'Angoli arrotondati', type: 'range', min: 0, max: 200, step: 1 },
+    ];
+    default: return [];
+  }
+}

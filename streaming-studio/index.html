@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#14171f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Studio Live">
+  <title>Studio Live</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo-dot"></span>Studio Live</div>
+    <div class="status">
+      <span id="liveBadge" class="badge">OFFLINE</span>
+      <span id="recBadge" class="badge hidden">● REC</span>
+      <span id="timer" class="mono">00:00:00</span>
+      <span id="stats" class="mono muted"></span>
+    </div>
+    <div class="top-actions">
+      <button id="btnFullscreen" class="icon-btn" title="Schermo intero">⛶</button>
+      <button id="btnSettings" class="icon-btn" title="Impostazioni">⚙</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel left">
+      <section class="card">
+        <div class="card-head">
+          <h2>Scene</h2>
+          <button id="btnAddScene" class="small-btn" title="Aggiungi scena">＋</button>
+        </div>
+        <ul id="sceneList" class="list"></ul>
+        <div class="toolbar">
+          <button id="btnRenameScene" class="small-btn">Rinomina</button>
+          <button id="btnDupScene" class="small-btn">Duplica</button>
+          <button id="btnDelScene" class="small-btn danger">Elimina</button>
+        </div>
+      </section>
+      <section class="card grow">
+        <div class="card-head">
+          <h2>Sorgenti</h2>
+          <button id="btnAddSource" class="small-btn" title="Aggiungi sorgente">＋</button>
+        </div>
+        <ul id="sourceList" class="list"></ul>
+        <div class="toolbar">
+          <button id="btnSrcUp" class="small-btn" title="Porta avanti">▲</button>
+          <button id="btnSrcDown" class="small-btn" title="Porta indietro">▼</button>
+          <button id="btnSrcDup" class="small-btn">Duplica</button>
+          <button id="btnSrcDel" class="small-btn danger">Elimina</button>
+        </div>
+      </section>
+    </aside>
+
+    <section class="stage">
+      <div class="preview-wrap" id="previewWrap">
+        <canvas id="program"></canvas>
+        <canvas id="overlay"></canvas>
+      </div>
+      <div class="transition-bar">
+        <label>Transizione
+          <select id="transitionType">
+            <option value="fade">Dissolvenza</option>
+            <option value="cut">Taglio</option>
+          </select>
+        </label>
+        <label>Durata
+          <select id="transitionDur">
+            <option value="200">200 ms</option>
+            <option value="400" selected>400 ms</option>
+            <option value="800">800 ms</option>
+            <option value="1500">1,5 s</option>
+          </select>
+        </label>
+        <span class="muted hint">Trascina le sorgenti sull'anteprima · pizzica con due dita per ridimensionare</span>
+      </div>
+      <section class="card mixer-card">
+        <div class="card-head">
+          <h2>Mixer audio</h2>
+          <button id="btnMic" class="small-btn">🎙 Attiva microfono</button>
+        </div>
+        <div id="mixer" class="mixer"></div>
+      </section>
+    </section>
+
+    <aside class="panel right">
+      <section class="card controls">
+        <button id="btnStream" class="big-btn stream">▶ Avvia diretta</button>
+        <button id="btnRecord" class="big-btn record">● Avvia registrazione</button>
+        <div class="row">
+          <button id="btnSnapshot" class="small-btn">📸 Istantanea</button>
+          <button id="btnOutputSettings" class="small-btn">Uscita…</button>
+        </div>
+        <div id="outputInfo" class="muted small"></div>
+      </section>
+      <section class="card grow">
+        <div class="card-head"><h2>Proprietà</h2></div>
+        <div id="props" class="props"><p class="muted">Seleziona una sorgente.</p></div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- Aggiungi sorgente -->
+  <dialog id="addSourceDlg">
+    <form method="dialog" class="dlg">
+      <h2>Aggiungi sorgente</h2>
+      <div id="sourceTypes" class="type-grid"></div>
+      <div class="dlg-actions"><button value="cancel" class="small-btn">Annulla</button></div>
+    </form>
+  </dialog>
+
+  <!-- Impostazioni -->
+  <dialog id="settingsDlg">
+    <form method="dialog" class="dlg wide" id="settingsForm">
+      <h2>Impostazioni</h2>
+      <div class="tabs">
+        <button type="button" class="tab active" data-tab="tab-stream">Diretta</button>
+        <button type="button" class="tab" data-tab="tab-video">Video</button>
+        <button type="button" class="tab" data-tab="tab-audio">Audio</button>
+      </div>
+
+      <div class="tab-page active" id="tab-stream">
+        <label>Modalità di invio
+          <select name="streamMode">
+            <option value="whip">WHIP (WebRTC diretto dal tablet)</option>
+            <option value="relay">Relay RTMP (tramite server Studio Live)</option>
+          </select>
+        </label>
+        <div data-mode="whip">
+          <label>Servizio
+            <select name="whipPreset">
+              <option value="custom">Personalizzato</option>
+              <option value="twitch">Twitch (WHIP beta)</option>
+            </select>
+          </label>
+          <label>URL WHIP <input name="whipUrl" type="url" placeholder="https://…/whip"></label>
+          <label>Bearer token / chiave stream <input name="whipToken" type="password" autocomplete="off"></label>
+          <p class="muted small">Compatibile con Twitch (beta), Cloudflare Stream, Dolby.io/Millicast, MediaMTX, LiveKit, OBS (sorgente WHIP) e altri server WHIP.</p>
+        </div>
+        <div data-mode="relay">
+          <label>URL del relay <input name="relayUrl" type="url" placeholder="wss://il-tuo-server:8443/relay"></label>
+          <label>Token del relay <input name="relayToken" type="password" autocomplete="off"></label>
+          <label>Servizio
+            <select name="rtmpPreset">
+              <option value="custom">Personalizzato</option>
+              <option value="youtube">YouTube</option>
+              <option value="twitch">Twitch</option>
+              <option value="facebook">Facebook</option>
+            </select>
+          </label>
+          <label>Server RTMP <input name="rtmpUrl" type="text" placeholder="rtmp://a.rtmp.youtube.com/live2"></label>
+          <label>Chiave stream <input name="streamKey" type="password" autocomplete="off"></label>
+          <p class="muted small">Il relay (cartella <code>relay/</code>) riceve il video dal tablet e lo inoltra con ffmpeg al servizio RTMP.</p>
+        </div>
+      </div>
+
+      <div class="tab-page" id="tab-video">
+        <label>Risoluzione di uscita
+          <select name="resolution">
+            <option value="854x480">854×480 (480p)</option>
+            <option value="1280x720">1280×720 (720p)</option>
+            <option value="1920x1080">1920×1080 (1080p)</option>
+            <option value="720x1280">720×1280 (verticale 9:16)</option>
+            <option value="1080x1920">1080×1920 (verticale 9:16)</option>
+          </select>
+        </label>
+        <label>Fotogrammi al secondo
+          <select name="fps"><option value="24">24</option><option value="30">30</option><option value="60">60</option></select>
+        </label>
+        <label>Bitrate video (kbps) <input name="videoBitrate" type="number" min="300" max="12000" step="100"></label>
+        <label>Bitrate audio (kbps) <input name="audioBitrate" type="number" min="64" max="320" step="16"></label>
+      </div>
+
+      <div class="tab-page" id="tab-audio">
+        <label>Microfono <select name="micDeviceId"></select></label>
+        <label class="check"><input type="checkbox" name="echoCancellation"> Cancellazione eco</label>
+        <label class="check"><input type="checkbox" name="noiseSuppression"> Riduzione rumore</label>
+        <label class="check"><input type="checkbox" name="autoGainControl"> Controllo automatico guadagno</label>
+        <label class="check"><input type="checkbox" name="monitor"> Ascolta il mix in cuffia (monitor)</label>
+      </div>
+
+      <div class="dlg-actions">
+        <button value="cancel" class="small-btn" formnovalidate>Annulla</button>
+        <button value="save" class="small-btn primary" id="btnSaveSettings">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <input type="file" id="filePicker" hidden>
+  <div id="toasts" class="toasts"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
