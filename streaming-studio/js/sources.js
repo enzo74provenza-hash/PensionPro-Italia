@@ -22,7 +22,7 @@ function makeVideoEl({ muted = true, loop = false } = {}) {
 }
 
 // Disegna un elemento multimediale nel box dell'item secondo la modalità di adattamento.
-function drawMedia(ctx, el, srcW, srcH, item, { fit = 'cover', mirror = false } = {}) {
+function drawMedia(ctx, el, srcW, srcH, item, { fit = 'cover', mirror = false, dzoom = 1, panX = 0, panY = 0 } = {}) {
   if (!srcW || !srcH) return;
   const { x, y, w, h } = item;
   let sx = 0, sy = 0, sw = srcW, sh = srcH, dx = x, dy = y, dw = w, dh = h;
@@ -33,6 +33,14 @@ function drawMedia(ctx, el, srcW, srcH, item, { fit = 'cover', mirror = false } 
   } else if (fit === 'contain') {
     if (sr > dr) { dh = w / sr; dy = y + (h - dh) / 2; }
     else { dw = h * sr; dx = x + (w - dw) / 2; }
+  }
+  // Zoom digitale con spostamento dell'inquadratura (per fotocamere senza zoom).
+  const dz = Math.max(1, Number(dzoom) || 1);
+  if (dz > 1) {
+    const nw = sw / dz, nh = sh / dz;
+    sx += (sw - nw) / 2 * (1 + (Number(panX) || 0));
+    sy += (sh - nh) / 2 * (1 + (Number(panY) || 0));
+    sw = nw; sh = nh;
   }
   if (mirror) {
     ctx.save();
@@ -58,19 +66,52 @@ function roundRect(ctx, x, y, w, h, r) {
 
 const fitOptions = [['cover', 'Riempi (ritaglia)'], ['contain', 'Adatta (bande)'], ['stretch', 'Estendi']];
 
+// ---------------------------------------------------------------- zoom della fotocamera
+
+const camRuntimes = new Map(); // id sorgente -> runtime (per i comandi di zoom)
+
+export function cameraZoomInfo(itemId) {
+  const rt = camRuntimes.get(itemId);
+  const caps = rt?.track?.getCapabilities?.().zoom;
+  if (!caps || !(caps.max > caps.min)) return null;
+  return { min: caps.min, max: caps.max, value: rt.track.getSettings().zoom || Math.max(1, caps.min) };
+}
+
+// action: 'in' | 'out' | 'wide' | 'reset' | numero. Restituisce un messaggio se non è possibile.
+export async function cameraZoom(item, action) {
+  const rt = camRuntimes.get(item.id);
+  const info = cameraZoomInfo(item.id);
+  if (!rt || !info) return 'Questa fotocamera non permette lo zoom dal browser: usa lo zoom digitale qui sotto.';
+  let v = info.value;
+  if (action === 'in') v *= 1.25;
+  else if (action === 'out') v *= 0.8;
+  else if (action === 'wide') v = info.min;
+  else if (action === 'reset') v = Math.max(1, info.min);
+  else if (typeof action === 'number') v = action;
+  v = Math.min(info.max, Math.max(info.min, v));
+  try { await rt.track.applyConstraints({ advanced: [{ zoom: v }] }); } catch { return 'Zoom non applicabile su questa fotocamera.'; }
+  item.settings.zoom = v;
+  return '';
+}
+
 export const TYPES = {
   camera: {
     label: 'Fotocamera', icon: '📷', desc: 'Fotocamera anteriore o posteriore',
     keepAspect: true,
     available: () => capabilities.getUserMedia,
-    defaults: () => ({ deviceId: '', facingMode: 'user', resolution: '1280x720', mirror: false, fit: 'cover' }),
+    defaults: () => ({ deviceId: '', facingMode: 'user', resolution: '1280x720', mirror: false, fit: 'cover', zoom: 1, dzoom: 1, panX: 0, panY: 0 }),
+    zoomable: true,
     async create(item) {
       const handle = await acquireCamera(item.settings);
       const el = makeVideoEl();
       el.srcObject = handle.stream;
       await el.play().catch(() => {});
       const track = handle.stream.getVideoTracks()[0];
-      return { el, release: () => { el.srcObject = null; handle.release(); }, track };
+      const rt = { el, release: () => { el.srcObject = null; camRuntimes.delete(item.id); handle.release(); }, track };
+      camRuntimes.set(item.id, rt);
+      // Ripristina lo zoom ottico salvato.
+      if (item.settings.zoom && item.settings.zoom !== 1 && cameraZoomInfo(item.id)) cameraZoom(item, Number(item.settings.zoom));
+      return rt;
     },
     size: rt => [rt.el.videoWidth, rt.el.videoHeight],
     draw(ctx, item, rt) { drawMedia(ctx, rt.el, rt.el.videoWidth, rt.el.videoHeight, item, item.settings); },
@@ -213,6 +254,14 @@ export function typeFields(type) {
       { key: 'mirror', label: 'Specchia immagine', type: 'checkbox' },
       { key: 'fit', label: 'Adattamento', type: 'select', options: fitOptions },
       { type: 'flip' },
+      { type: 'zoominfo' },
+      { type: 'button', label: '🔍＋ Avvicina', action: item => cameraZoom(item, 'in') },
+      { type: 'button', label: '🔍－ Allontana', action: item => cameraZoom(item, 'out') },
+      { type: 'button', label: '↔ Grandangolo: tutto il campo', action: item => cameraZoom(item, 'wide') },
+      { type: 'button', label: '1× Zoom normale', action: item => cameraZoom(item, 'reset') },
+      { key: 'dzoom', label: 'Zoom digitale (per fotocamere senza zoom)', type: 'range', min: 1, max: 4, step: 0.05 },
+      { key: 'panX', label: 'Sposta inquadratura ← →', type: 'range', min: -1, max: 1, step: 0.02 },
+      { key: 'panY', label: 'Sposta inquadratura ↑ ↓', type: 'range', min: -1, max: 1, step: 0.02 },
     ];
     case 'screen': return [
       { key: 'fit', label: 'Adattamento', type: 'select', options: fitOptions },
