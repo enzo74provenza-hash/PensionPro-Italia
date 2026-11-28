@@ -183,7 +183,12 @@
         <label>Fotogrammi al secondo
           <select name="fps"><option value="24">24</option><option value="30">30</option><option value="60">60</option></select>
         </label>
-        <label>Bitrate video (kbps) <input name="videoBitrate" type="number" min="300" max="12000" step="100"></label>
+        <label class="check"><input type="checkbox" name="autoQuality"> Qualità automatica in base alla connessione</label>
+        <div class="restream-box">
+          <button type="button" class="small-btn" id="btnNetTest">📶 Prova connessione</button>
+          <span class="muted small" id="netTest">Misura l'upload e mostra la qualità che verrebbe usata (precisa con il relay attivo).</span>
+        </div>
+        <label>Bitrate video (kbps, usato se la qualità automatica è spenta) <input name="videoBitrate" type="number" min="300" max="12000" step="100"></label>
         <label>Bitrate audio (kbps) <input name="audioBitrate" type="number" min="64" max="320" step="16"></label>
         <label class="check"><input type="checkbox" name="recordClean"> Registra la partita senza i replay (feed pulito, registrazione continua)</label>
       </div>

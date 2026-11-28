@@ -8,6 +8,7 @@ import { capabilities, listDevices, fileToDataURL, shrinkImage } from './media.j
 import { initSport } from '../sport/index.js';
 import { initRemote } from '../remote/host.js';
 import { diagnoseRelay } from '../remote/relaycheck.js';
+import { measureUpload, chooseProfile, lowerProfile, PROFILES, fmtMbps } from './network.js';
 import { looksLikeImage } from '../remote/external.js';
 import { registerBuiltinOverlays, pickSiteImages } from '../overlays/builtin.js';
 
@@ -33,6 +34,7 @@ const DEFAULT_SETTINGS = {
   micEnabled: true, micVolume: 1, micMuted: false,
   transition: 'fade', transitionDur: 400,
   recordClean: true,
+  autoQuality: true,
 };
 
 // ---------------------------------------------------------------- stato
@@ -630,6 +632,8 @@ function updateWakeLock() {
   if (liveState !== 'off' || recorder.active) wakeLock.acquire(); else wakeLock.release();
 }
 
+let netInfo = null; // { mbps, note, profile } della qualità automatica
+
 async function startStream() {
   const s = state.settings;
   if (!capabilities.captureStream) return toast('Il browser non supporta la cattura del canvas.', 'error');
@@ -638,13 +642,29 @@ async function startStream() {
   const opts = {
     videoBitrate: Number(s.videoBitrate), audioBitrate: Number(s.audioBitrate), fps: Number(s.fps),
   };
+  const [, canvasH] = dims();
+  netInfo = null;
+  if (s.autoQuality) {
+    // Qualità automatica: si misura l'upload e si sceglie il profilo adatto.
+    $('#liveBadge').textContent = 'VERIFICO LA RETE…';
+    const m = await measureUpload(s);
+    if (liveState === 'off') return; // annullata nel frattempo
+    const profile = chooseProfile(m.mbps, canvasH);
+    netInfo = { mbps: m.mbps, note: m.note, profile };
+    opts.videoBitrate = profile.bitrate;
+    opts.outHeight = profile.height < canvasH ? profile.height : 0;
+    // Con WebRTC la qualità può poi risalire fino al massimo consentito dalle scene.
+    opts.maxBitrate = PROFILES.find(p => p.height <= canvasH)?.bitrate || profile.bitrate;
+    toast(`Connessione ${fmtMbps(m.mbps)} (${m.note}) → ${profile.label}, ${profile.bitrate} kbps`, m.mbps < 1.5 ? 'error' : 'ok');
+    if (m.mbps < 1) toast('Connessione molto debole: la diretta potrebbe interrompersi. Avvicinati al Wi-Fi o usa una rete migliore.', 'error');
+  }
   try {
     if (s.streamMode === 'whip') {
       if (!capabilities.webrtc) throw new Error('WebRTC non disponibile in questo browser.');
       const pub = new WhipPublisher();
       publisher = pub;
       await pub.start(getOutStream(), {
-        ...opts, url: s.whipUrl, token: s.whipToken,
+        ...opts, url: s.whipUrl, token: s.whipToken, adaptive: !!s.autoQuality,
         onState: st => {
           if (publisher !== pub) return;
           if (st === 'connected') setLive('live');
@@ -660,8 +680,10 @@ async function startStream() {
       publisher = pub;
       await pub.start(getOutStream(), {
         ...opts, relayUrl: s.relayUrl, relayToken: s.relayToken, rtmpUrl: s.rtmpUrl, streamKey: s.streamKey,
+        watchBacklog: !!s.autoQuality,
         onState: (st, msg) => {
           if (publisher !== pub) return;
+          if (st === 'slow') { stepDownRelay(msg); return; }
           if (st === 'failed') { toast('Relay: ' + msg, 'error'); stopStream(); }
           else if (st === 'closed') { toast('Il relay ha chiuso la connessione' + (msg ? `: ${msg}` : '.'), 'error'); stopStream(); }
         },
@@ -675,6 +697,46 @@ async function startStream() {
     publisher = null;
     setLive('off');
     toast(err.message || String(err), 'error');
+  }
+}
+
+// Relay con upload insufficiente: si riparte con il profilo inferiore (breve riconnessione).
+let steppingDown = false;
+let lastStepDown = 0;
+async function stepDownRelay(backlogSecs) {
+  if (steppingDown || !netInfo || !(publisher instanceof RelayPublisher)) return;
+  if (Date.now() - lastStepDown < 15000) return;
+  lastStepDown = Date.now();
+  const [, canvasH] = dims();
+  const lower = lowerProfile(netInfo.profile, canvasH);
+  if (!lower) { toast(`La rete non regge nemmeno la qualità minima (ritardo ${Math.round(backlogSecs)} s).`, 'error'); return; }
+  steppingDown = true;
+  toast(`Rete lenta: passo a ${lower.label} (${lower.bitrate} kbps). Breve riconnessione…`, 'error');
+  const s = state.settings;
+  const old = publisher;
+  const pub = new RelayPublisher();
+  publisher = pub;
+  old.stop();
+  setLive('connecting');
+  try {
+    await pub.start(getOutStream(), {
+      videoBitrate: lower.bitrate, audioBitrate: Number(s.audioBitrate), fps: Number(s.fps),
+      outHeight: lower.height < canvasH ? lower.height : 0,
+      relayUrl: s.relayUrl, relayToken: s.relayToken, rtmpUrl: s.rtmpUrl, streamKey: s.streamKey, watchBacklog: true,
+      onState: (st, msg) => {
+        if (publisher !== pub) return;
+        if (st === 'slow') { stepDownRelay(msg); return; }
+        if (st === 'failed') { toast('Relay: ' + msg, 'error'); stopStream(); }
+        else if (st === 'closed') { toast('Il relay ha chiuso la connessione' + (msg ? `: ${msg}` : '.'), 'error'); stopStream(); }
+      },
+    });
+    netInfo.profile = lower;
+    if (publisher === pub) setLive('live');
+  } catch (err) {
+    toast('Riconnessione non riuscita: ' + err.message, 'error');
+    stopStream();
+  } finally {
+    steppingDown = false;
   }
 }
 
@@ -823,7 +885,7 @@ function updateOutputInfo() {
       ? (s.whipUrl ? new URL(s.whipUrl).host : 'WHIP non configurato')
       : (s.rtmpUrl ? s.rtmpUrl.replace(/^rtmps?:\/\//, '').split('/')[0] + ' via relay' : 'RTMP non configurato');
   } catch { dest = 'URL non valido'; }
-  $('#outputInfo').textContent = `${s.resolution} · ${s.fps} fps · ${s.videoBitrate} kbps → ${dest}`;
+  $('#outputInfo').textContent = `${s.resolution} · ${s.fps} fps · ${s.autoQuality ? 'qualità automatica' : s.videoBitrate + ' kbps'} → ${dest}`;
 }
 
 // ---------------------------------------------------------------- vari
@@ -862,7 +924,13 @@ async function updateStats() {
   const since = liveSince || recSince;
   $('#timer').textContent = since ? formatTime(Date.now() - since) : '00:00:00';
   const parts = [`${compositor.measuredFps} fps`];
-  if (publisher && liveState === 'live') parts.push(`${await publisher.kbps()} kbps`);
+  if (publisher && liveState === 'live') {
+    parts.push(`${await publisher.kbps()} kbps`);
+    const a = publisher.adaptInfo;
+    if (a) parts.push(`rete ↑${(a.availKbps / 1000).toFixed(1).replace('.', ',')} Mbps · ${a.height}p`);
+    else if (netInfo) parts.push(`auto ${netInfo.profile.height}p`);
+    if (publisher.backlogSeconds > 2) parts.push(`⚠ ritardo ${Math.round(publisher.backlogSeconds)} s`);
+  }
   if (recorder.active) parts.push(`REC ${(recorder.bytes / 1048576).toFixed(1)} MB`);
   $('#stats').textContent = parts.join(' · ');
 }
@@ -919,6 +987,16 @@ function bindUI() {
   form.streamMode.onchange = showMode;
   form.rtmpPreset.onchange = () => { const u = RTMP_PRESETS[form.rtmpPreset.value]; if (u) form.rtmpUrl.value = u; };
   $('#btnRestream').onclick = connectRestream;
+  $('#btnNetTest').onclick = async () => {
+    const out = $('#netTest');
+    out.style.color = '';
+    out.textContent = 'Misuro la connessione…';
+    const m = await measureUpload({ relayUrl: form.relayUrl.value, relayToken: form.relayToken.value });
+    const [, canvasH] = (form.resolution.value || state.settings.resolution).split('x').map(Number);
+    const p = chooseProfile(m.mbps, canvasH);
+    out.textContent = `Upload ${fmtMbps(m.mbps)} (${m.note}) → ${p.label}, ${p.bitrate} kbps`;
+    out.style.color = m.mbps < 1.5 ? '#ffb4b6' : '#7ee2a8';
+  };
   $('#btnCheckRelay').onclick = async () => {
     const out = $('#relayCheck');
     out.style.color = '';
