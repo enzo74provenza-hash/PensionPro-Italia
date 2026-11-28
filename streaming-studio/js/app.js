@@ -917,7 +917,21 @@ async function connectRestream() {
   try { base = relayHttpBase(relayUrl); } catch { return fail('URL del relay non valido.'); }
   setRestreamStatus('Contatto il relay…');
   try {
-    const cfg = await (await fetch(`${base}/restream/config`)).json();
+    const host = new URL(base).host;
+    let cfgRes;
+    try {
+      cfgRes = await fetch(`${base}/restream/config`, { cache: 'no-store' });
+    } catch {
+      return fail(`Il relay non risponde (${host}). Controlla che sul PC le finestre del relay siano aperte e che l'indirizzo sia quello attuale: cambia a ogni avvio, quindi riscansiona il QR.`);
+    }
+    if (cfgRes.status >= 500) {
+      return fail(`Il tunnel esiste ma il relay sul PC non risponde (errore ${cfgRes.status}): riavvia «Avvia relay Studio Live.bat» e riscansiona il QR.`);
+    }
+    if (cfgRes.status === 404) {
+      return fail('Il relay sul PC è una versione senza Restream: riscarica lo ZIP del progetto (main.zip), estrailo e riavvia il relay da lì.');
+    }
+    let cfg;
+    try { cfg = await cfgRes.json(); } catch { return fail(`Risposta inattesa dal relay (errore ${cfgRes.status}).`); }
     if (!cfg.enabled) return fail('Il relay non è configurato per Restream: vedi il README (Client ID e Client Secret).');
     const sres = await fetch(`${base}/restream/session`, { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {} });
     const sbody = await sres.json();
@@ -938,7 +952,7 @@ async function connectRestream() {
       location.href = auth.toString(); // finestra bloccata: si prosegue nella stessa scheda
     }
   } catch (err) {
-    fail('Impossibile contattare il relay: è acceso e raggiungibile?');
+    fail('Errore durante il collegamento con il relay: ' + (err?.message || err));
   }
 }
 
