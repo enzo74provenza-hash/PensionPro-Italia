@@ -68,11 +68,11 @@ export function initSport(ctx) {
     renderCard();
   }
 
-  function playReplay(seconds = prefs.replaySeconds, parts = null) {
+  async function playReplay(seconds = prefs.replaySeconds, parts = null) {
     if (!parts) {
       if (!buffer.active) { ctx.toast('Attiva prima il buffer replay (pannello «Replay e highlights»).', 'error'); return; }
       if (buffer.available < 1.5) { ctx.toast('Buffer ancora vuoto: attendi qualche secondo.'); return; }
-      parts = buffer.clip(seconds);
+      parts = await buffer.clipFresh(seconds);
     }
     replayFade = { start: performance.now(), ending: 0 };
     player.play(parts, { rate: prefs.slowmo ? 0.5 : 1 });
@@ -98,15 +98,26 @@ export function initSport(ctx) {
   player.onended = () => { replayFade.ending = 0; renderCard(); };
 
   // Sovrimpressione del replay sul programma.
+  let lastReplayFrame = null; // ultimo fotogramma del replay, per i passaggi tra un segmento e l'altro
   ctx.compositor.overlays.push((g, now, clean) => {
-    if (!player.active || !player.el.videoWidth) return;
+    if (!player.active) { lastReplayFrame = null; return; }
     const W = g.canvas.width, H = g.canvas.height;
     let a = Math.min(1, (now - replayFade.start) / 300);
     if (replayFade.ending) a = Math.max(0, 1 - (now - replayFade.ending) / 300);
     g.globalAlpha = a;
     g.fillStyle = '#000';
     g.fillRect(0, 0, W, H);
-    drawContain(g, player.el, W, H);
+    const el = player.el;
+    if (el.videoWidth && el.readyState >= 2) {
+      drawContain(g, el, W, H);
+      // Copia dell'ultimo fotogramma: se il video si ferma un istante (cambio segmento,
+      // ricerca) si continua a mostrare quello invece di far lampeggiare la diretta.
+      if (!lastReplayFrame) { lastReplayFrame = document.createElement('canvas'); }
+      if (lastReplayFrame.width !== W) { lastReplayFrame.width = W; lastReplayFrame.height = H; }
+      lastReplayFrame.getContext('2d').drawImage(g.canvas, 0, 0);
+    } else if (lastReplayFrame) {
+      g.drawImage(lastReplayFrame, 0, 0);
+    }
     // Etichetta "REPLAY"
     const s = H / 720;
     g.fillStyle = 'rgba(229,72,77,.92)';
@@ -160,8 +171,8 @@ export function initSport(ctx) {
     const h = { id: Math.random().toString(36).slice(2, 9), label, vt: time, auto, parts: null, created: Date.now(), pending: true, seconds: total };
     highlights.unshift(h);
     renderCard();
-    setTimeout(() => {
-      h.parts = buffer.clip(total);
+    setTimeout(async () => {
+      h.parts = await buffer.clipFresh(total);
       h.pending = false;
       renderCard();
     }, prefs.postRoll * 1000);

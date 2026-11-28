@@ -2,10 +2,29 @@
 
 export function pickMime(preferWebm = false) {
   if (typeof MediaRecorder === 'undefined') return '';
-  const webm = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=h264,opus', 'video/webm'];
+  // H.264 per primo: sui tablet è codificato dal chip video (molto più leggero di VP8/VP9).
+  const webm = ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
   const mp4 = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a', 'video/mp4'];
   const list = preferWebm ? [...webm, ...mp4] : [...mp4, ...webm];
   return list.find(m => MediaRecorder.isTypeSupported(m)) || '';
+}
+
+// Formato per il buffer dei replay: deve essere registrabile E riproducibile dal browser.
+// MP4/H.264 per primo (codifica hardware sui tablet), poi WebM.
+export function pickReplayMime() {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const v = document.createElement('video');
+  const candidates = [
+    ['video/mp4;codecs=avc1,mp4a', 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"'],
+    ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"'],
+    ['video/mp4', 'video/mp4'],
+    ['video/webm;codecs=h264,opus', 'video/webm; codecs="avc1"'],
+    ['video/webm;codecs=vp8,opus', 'video/webm; codecs="vp8, opus"'],
+    ['video/webm;codecs=vp9,opus', 'video/webm; codecs="vp9, opus"'],
+    ['video/webm', 'video/webm'],
+  ];
+  const ok = candidates.find(([rec, play]) => MediaRecorder.isTypeSupported(rec) && v.canPlayType(play) !== '');
+  return ok ? ok[0] : pickMime(true);
 }
 
 export class Recorder {

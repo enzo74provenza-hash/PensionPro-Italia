@@ -9,7 +9,9 @@ import { TYPES } from './sources.js';
 export class Compositor {
   constructor(canvas, runtimes) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    // Niente modalità «desynchronized»: sui tablet Android mostrerebbe a schermo anche i
+    // passaggi intermedi del disegno (es. la partita senza il replay sopra), cioè tremolio.
+    this.ctx = canvas.getContext('2d', { alpha: false });
     this.runtimes = runtimes;
     this.scene = null;
     this.prevScene = null;
