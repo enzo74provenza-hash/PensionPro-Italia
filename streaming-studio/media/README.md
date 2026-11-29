@@ -4,7 +4,14 @@ Metti in questa cartella loghi, banner degli sponsor, grafiche di sfondo… (PNG
 Dopo la pubblicazione su GitHub Pages, l'app le trova da sola: le immagini stanno sullo stesso sito
 dell'app, quindi il tablet le può usare **senza relay e senza PC**.
 
-## Come caricarle (anche dal tablet o dal telefono)
+## Il modo più veloce, dal tablet
+- **Tieni premuta l'icona di Studio Live** sulla schermata Home → **Aggiungi immagini**;
+- oppure, nell'app, ＋ Sorgenti → **📤 Carica immagini nel sito**, o il pulsante **📤 Carica immagini** nella finestra «Immagini del sito».
+
+Si apre la pagina «Immagini del sito» con le immagini già caricate e il pulsante che porta direttamente al caricamento su GitHub.
+Dopo il commit, aspetta circa un minuto e tocca **🔄 Aggiorna**.
+
+## Come caricarle a mano (anche dal tablet o dal telefono)
 
 1. Apri il repository su GitHub e vai nella cartella `streaming-studio/media`.
 2. Tocca **Add file → Upload files** e scegli le immagini.

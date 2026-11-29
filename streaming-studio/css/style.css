@@ -162,6 +162,7 @@ body.focus .focus-bar {
   background: var(--card-2); cursor: pointer; white-space: nowrap;
 }
 .small-btn:active, .big-btn:active, .icon-btn:active { transform: scale(.97); }
+a.small-btn, a.icon-btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; }
 .small-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .small-btn.danger { color: #ff9a9d; }
 .small-btn.on { background: #24335a; border-color: var(--accent); }
