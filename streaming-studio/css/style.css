@@ -253,6 +253,9 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .tab-page { display: none; flex-direction: column; gap: 12px; }
 .tab-page.active { display: flex; }
 .tab-page [data-mode] { display: flex; flex-direction: column; gap: 12px; }
+.cloud-box { padding: 10px; border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+.cloud-box summary { cursor: pointer; font-weight: 600; }
+.cloud-box[open] summary { margin-bottom: 6px; }
 .restream-box { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px dashed var(--line); border-radius: 10px; }
 .oauth-page { margin: auto; max-width: 420px; padding: 24px; text-align: center; display: flex; flex-direction: column; gap: 12px; }
 code { background: #11141b; padding: 1px 5px; border-radius: 4px; }

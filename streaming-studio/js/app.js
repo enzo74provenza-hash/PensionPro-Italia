@@ -825,6 +825,9 @@ async function openSettings(tab = 'tab-stream') {
   const micSel = form.micDeviceId;
   micSel.replaceChildren(el('option', { value: '' }, 'Predefinito'));
   for (const d of await listDevices('audioinput')) micSel.append(el('option', { value: d.deviceId, selected: d.deviceId === s.micDeviceId }, d.label));
+  $('#cloudToken').value = s.cloudHost ? s.relayToken : '';
+  $('#cloudBox').open = !!s.cloudHost;
+  $('#cloudStatus').textContent = '';
   showMode();
   switchTab(tab);
   const busy = liveState !== 'off' || recorder.active;
@@ -988,6 +991,28 @@ function bindUI() {
   form.streamMode.onchange = showMode;
   form.rtmpPreset.onchange = () => { const u = RTMP_PRESETS[form.rtmpPreset.value]; if (u) form.rtmpUrl.value = u; };
   $('#btnRestream').onclick = connectRestream;
+  $('#btnCloud').onclick = async () => {
+    const out = $('#cloudStatus');
+    const raw = $('#cloudHost').value.trim().replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, '');
+    const token = $('#cloudToken').value.trim();
+    out.style.color = '';
+    if (!raw) { out.textContent = 'Scrivi l\'indirizzo IP del server (lo trovi nella pagina dell\'istanza su Oracle Cloud).'; return; }
+    // 130.61.22.10 → 130-61-22-10.sslip.io (nome con certificato HTTPS creato dallo script del server)
+    const host = /^\d{1,3}(\.\d{1,3}){3}$/.test(raw) ? `${raw.replace(/\./g, '-')}.sslip.io` : raw;
+    const relayUrl = `wss://${host}/relay`;
+    out.textContent = 'Collegamento al server…';
+    const r = await diagnoseRelay({ relayUrl, relayToken: token }, 'stream');
+    out.textContent = (r.ok ? '✅ ' : '⚠ ') + r.message;
+    out.style.color = r.ok ? '#7ee2a8' : '#ffb4b6';
+    if (!r.ok) return;
+    form.streamMode.value = 'relay';
+    form.relayUrl.value = relayUrl;
+    form.relayToken.value = token;
+    showMode();
+    Object.assign(state.settings, { streamMode: 'relay', relayUrl, relayToken: token, cloudHost: raw });
+    save();
+    toast('Server cloud collegato: il PC non serve più. Scegli il servizio (es. Restream), inserisci la chiave e tocca Salva.', 'ok');
+  };
   $('#btnNetTest').onclick = async () => {
     const out = $('#netTest');
     out.style.color = '';
@@ -1002,7 +1027,7 @@ function bindUI() {
     const out = $('#relayCheck');
     out.style.color = '';
     out.textContent = 'Verifica in corso…';
-    const r = await diagnoseRelay({ relayUrl: form.relayUrl.value, relayToken: form.relayToken.value }, 'overlay');
+    const r = await diagnoseRelay({ relayUrl: form.relayUrl.value, relayToken: form.relayToken.value }, 'stream');
     out.textContent = (r.ok ? '✅ ' : '⚠ ') + r.message;
     out.style.color = r.ok ? '#7ee2a8' : '#ffb4b6';
   };

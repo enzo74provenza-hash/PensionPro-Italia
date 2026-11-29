@@ -220,6 +220,9 @@ export class RelayPublisher {
           mimeType,
           videoBitsPerSecond: videoBitrate * 1000,
           audioBitsPerSecond: audioBitrate * 1000,
+          // Un fotogramma chiave ogni 2 s: richiesto da YouTube/Restream quando il relay
+          // inoltra il video senza ricodificarlo (ignorato dai browser che non lo supportano).
+          videoKeyFrameIntervalDuration: 2000,
         });
         this.rec.ondataavailable = e => {
           if (e.data.size && ws.readyState === WebSocket.OPEN) {

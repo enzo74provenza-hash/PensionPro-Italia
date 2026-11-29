@@ -58,7 +58,13 @@ Inserisci l'URL WHIP e il token forniti dal servizio. Funziona con:
 - un server **MediaMTX** tuo, che può anche rilanciare in RTMP verso YouTube
 - **OBS Studio 30+** su un PC, come sorgente WHIP
 
-### Relay su Windows con un doppio clic (consigliato)
+### Relay nel cloud, senza PC acceso (consigliato)
+
+Il relay gira su un server gratuito di Oracle Cloud, sempre acceso, con un indirizzo che non cambia.
+Si configura una volta sola, poi basta il tablet: guida passo passo in
+[`relay/cloud/README.md`](relay/cloud/README.md). Nell'app: ⚙ Impostazioni → Diretta → **☁️ Server cloud**.
+
+### Relay su Windows con un doppio clic
 
 1. Scarica il progetto: https://github.com/enzo74provenza-hash/PensionPro-Italia/archive/refs/heads/main.zip
    ed estrai lo ZIP (tasto destro → *Estrai tutto*).
