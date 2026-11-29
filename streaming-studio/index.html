@@ -143,6 +143,16 @@
             <option value="relay">Relay RTMP (tramite server Studio Live)</option>
           </select>
         </label>
+        <details class="cloud-box" id="cloudBox">
+          <summary>☁️ Server cloud: diretta senza PC acceso</summary>
+          <p class="muted small">Se hai installato il relay sul server gratuito (guida «Relay nel cloud»), scrivi qui il suo indirizzo IP e il token: l'URL del relay si compila da solo e non cambia più.</p>
+          <label>Indirizzo IP del server <input id="cloudHost" type="text" inputmode="decimal" autocomplete="off" placeholder="es. 130.61.22.10"></label>
+          <label>Token del relay <input id="cloudToken" type="password" autocomplete="off"></label>
+          <div class="restream-box">
+            <button type="button" class="small-btn primary" id="btnCloud">☁️ Collega</button>
+            <span class="muted small" id="cloudStatus"></span>
+          </div>
+        </details>
         <div data-mode="whip">
           <label>Servizio
             <select name="whipPreset">
@@ -159,7 +169,7 @@
           <label>Token del relay <input name="relayToken" type="password" autocomplete="off"></label>
           <div class="restream-box">
             <button type="button" class="small-btn" id="btnCheckRelay">🩺 Verifica relay</button>
-            <span class="muted small" id="relayCheck">Controlla se il relay sul PC è acceso, raggiungibile e aggiornato.</span>
+            <span class="muted small" id="relayCheck">Controlla se il relay (sul PC o nel cloud) è acceso, raggiungibile e aggiornato.</span>
           </div>
           <label>Servizio
             <select name="rtmpPreset">

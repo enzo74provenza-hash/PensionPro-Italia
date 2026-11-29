@@ -9,6 +9,10 @@
 //   TLS_CERT     percorso del certificato (PEM) per servire in HTTPS/WSS
 //   TLS_KEY      percorso della chiave privata (PEM)
 //   FFMPEG       percorso di ffmpeg (predefinito: "ffmpeg" nel PATH)
+//   HOST         indirizzo di ascolto (predefinito 0.0.0.0; 127.0.0.1 dietro un proxy HTTPS)
+//   VIDEO_MODE   encode = ricodifica sempre (predefinito)
+//                copy   = inoltra il video H.264 del tablet così com'è (server piccoli)
+//                auto   = copia se il tablet invia H.264 e non serve ridimensionare
 //   ALLOW_FILE_TARGET=1  consente target file:// (solo per test locali)
 //   RESTREAM_CLIENT_ID / RESTREAM_CLIENT_SECRET  (o file restream.json) per «Collega account Restream»
 
@@ -22,7 +26,7 @@ import { WebSocketServer } from 'ws';
 import { createRestreamHandler, restreamEnabled } from './restream.js';
 import { handleFetch, handleOverlaySocket, findBrowser } from './overlay.js';
 
-const RELAY_VERSION = 3;
+const RELAY_VERSION = 4;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, '..');
@@ -30,6 +34,8 @@ const TOKEN = process.env.RELAY_TOKEN || '';
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
 const tls = process.env.TLS_CERT && process.env.TLS_KEY;
 const PORT = Number(process.env.PORT) || (tls ? 8443 : 8080);
+const HOST = process.env.HOST || '0.0.0.0';
+const VIDEO_MODE = ['copy', 'auto'].includes(process.env.VIDEO_MODE) ? process.env.VIDEO_MODE : 'encode';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -79,6 +85,8 @@ function health(req, res) {
     puppeteer: fs.existsSync(path.join(here, 'node_modules', 'puppeteer-core')),
     browser: !!findBrowser(),
     restream: restreamEnabled(here),
+    videoMode: VIDEO_MODE,
+    cloud: process.env.RELAY_CLOUD === '1',
   };
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
   res.end(JSON.stringify(body));
@@ -145,20 +153,29 @@ wss.on('connection', (ws, req) => {
   const outH = clamp(q.get('h'), 0, 2160, 0);
   const out = target.startsWith('file:') ? fileURLToPath(target) : target;
 
+  const mime = (q.get('mime') || '').toLowerCase();
+  const isH264 = /h264|avc1/.test(mime);
+  const copy = isH264 && (VIDEO_MODE === 'copy' || (VIDEO_MODE === 'auto' && !outH));
+  const video = copy
+    ? ['-c:v', 'copy']
+    : [
+      ...(outH >= 240 ? ['-vf', `scale=-2:${outH - (outH % 2)}`] : []),
+      '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-profile:v', 'main',
+      '-pix_fmt', 'yuv420p', '-r', String(fps), '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
+      '-b:v', `${vb}k`, '-maxrate', `${vb}k`, '-bufsize', `${vb * 2}k`,
+    ];
+
   const args = [
     '-hide_banner', '-loglevel', 'warning', '-y',
     '-fflags', '+genpts', '-thread_queue_size', '1024',
     '-i', 'pipe:0',
     '-map', '0:v:0', '-map', '0:a:0?',
-    ...(outH >= 240 ? ['-vf', `scale=-2:${outH - (outH % 2)}`] : []),
-    '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-profile:v', 'main',
-    '-pix_fmt', 'yuv420p', '-r', String(fps), '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
-    '-b:v', `${vb}k`, '-maxrate', `${vb}k`, '-bufsize', `${vb * 2}k`,
+    ...video,
     '-c:a', 'aac', '-b:a', `${ab}k`, '-ar', '44100', '-ac', '2',
     '-f', 'flv', out,
   ];
 
-  console.log(`[relay] nuova diretta -> ${redact(target)} (${vb} kbps, ${fps} fps${outH ? `, ${outH}p` : ''})`);
+  console.log(`[relay] nuova diretta -> ${redact(target)} (${copy ? 'video inoltrato senza ricodifica' : `${vb} kbps, ${fps} fps${outH ? `, ${outH}p` : ''}`})`);
   const ff = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'] });
   let lastErr = '';
   ff.stderr.on('data', d => { lastErr = d.toString().trim().split('\n').pop(); process.stderr.write(`[ffmpeg] ${d}`); });
@@ -187,10 +204,11 @@ wss.on('connection', (ws, req) => {
   });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   const proto = tls ? 'https' : 'http';
-  console.log(`Studio Live relay su ${proto}://0.0.0.0:${PORT}  (app: /, relay: ${tls ? 'wss' : 'ws'}://…:${PORT}/relay)`);
+  console.log(`Studio Live relay su ${proto}://${HOST}:${PORT}  (app: /, relay: ${tls ? 'wss' : 'ws'}://…:${PORT}/relay)`);
   if (fs.existsSync(path.join(here, 'restream.json')) || process.env.RESTREAM_CLIENT_ID) console.log('Collegamento account Restream: configurato');
   if (!TOKEN) console.warn('ATTENZIONE: RELAY_TOKEN non impostato, chiunque raggiunga il server può usarlo.');
-  if (!tls) console.warn('Senza HTTPS il tablet non darà accesso a fotocamera/microfono: usa TLS_CERT/TLS_KEY o un tunnel HTTPS.');
+  if (VIDEO_MODE !== 'encode') console.log(`Modalità video: ${VIDEO_MODE}`);
+  if (!tls && HOST !== '127.0.0.1') console.warn('Senza HTTPS il tablet non darà accesso a fotocamera/microfono: usa TLS_CERT/TLS_KEY o un tunnel HTTPS.');
 });
