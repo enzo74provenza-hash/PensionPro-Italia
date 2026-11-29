@@ -1,7 +1,7 @@
 // Service worker: rende l'app installabile e utilizzabile anche offline.
-const CACHE = 'studio-live-v13';
+const CACHE = 'studio-live-v14';
 const ASSETS = [
-  './', 'index.html', 'css/style.css', 'manifest.webmanifest',
+  './', 'index.html', 'immagini.html', 'css/style.css', 'manifest.webmanifest',
   'js/app.js', 'js/audio.js', 'js/network.js', 'js/layout.js', 'js/compositor.js', 'js/editor.js', 'js/media.js', 'js/output.js', 'js/sources.js',
   'sport/sport.css', 'sport/index.js', 'sport/replay.js', 'sport/volley-model.js', 'sport/volley-stats.js',
   'sport/volley-ui.js', 'sport/report.js', 'sport/xlsx.js', 'sport/graphics.js', 'sport/archive.js', 'sport/archive-ui.js',

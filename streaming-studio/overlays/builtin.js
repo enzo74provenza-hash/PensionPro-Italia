@@ -42,6 +42,20 @@ function loadImg(src) {
 
 // ---------------------------------------------------------------- immagini del sito
 
+// Indirizzi GitHub della cartella media, ricavati dall'indirizzo di GitHub Pages
+// (utente.github.io/repository/…). Valori predefiniti se l'app è servita altrove (es. dal relay).
+export function mediaLinks() {
+  let owner = 'enzo74provenza-hash', repo = 'PensionPro-Italia';
+  const m = location.hostname.match(/^([^.]+)\.github\.io$/);
+  if (m) { owner = m[1]; repo = location.pathname.split('/').filter(Boolean)[0] || repo; }
+  const base = `https://github.com/${owner}/${repo}`;
+  return {
+    upload: `${base}/upload/main/streaming-studio/media`,
+    folder: `${base}/tree/main/streaming-studio/media`,
+    actions: `${base}/actions`,
+  };
+}
+
 export async function listSiteImages() {
   const base = new URL('media/', location.href);
   const res = await fetch(new URL('index.json', base), { cache: 'no-store' });
@@ -57,8 +71,13 @@ export function pickSiteImages({ multiple = false } = {}) {
     const form = document.createElement('form');
     form.method = 'dialog';
     form.className = 'dlg';
-    form.innerHTML = '<h2>Immagini del sito</h2><div class="site-grid">Carico l\'elenco…</div>'
-      + '<p class="muted small">Per aggiungerne: su GitHub apri la cartella <code>streaming-studio/media</code> → <b>Add file → Upload files</b> → <b>Commit</b>. Dopo circa un minuto compaiono qui.</p>'
+    const links = mediaLinks();
+    form.innerHTML = '<h2>Immagini del sito</h2>'
+      + `<div class="row"><a class="small-btn primary" href="${links.upload}" target="_blank" rel="noopener">📤 Carica immagini</a>`
+      + `<a class="small-btn" href="${links.folder}" target="_blank" rel="noopener">📂 Apri la cartella</a>`
+      + '<button type="button" class="small-btn" data-act="refresh">🔄 Aggiorna</button></div>'
+      + '<div class="site-grid">Carico l\'elenco…</div>'
+      + '<p class="muted small">«Carica immagini» apre GitHub già nella cartella <code>streaming-studio/media</code>: scegli le immagini e tocca <b>Commit changes</b>. Dopo circa un minuto tocca <b>🔄 Aggiorna</b> e compaiono qui.</p>'
       + '<div class="dlg-actions"><button value="cancel" class="small-btn">Annulla</button>'
       + (multiple ? '<button value="ok" class="small-btn primary">Aggiungi selezionate</button>' : '') + '</div>';
     dlg.append(form);
@@ -66,6 +85,9 @@ export function pickSiteImages({ multiple = false } = {}) {
     dlg.showModal();
     const grid = form.querySelector('.site-grid');
     const chosen = new Set();
+    form.querySelector('[data-act="refresh"]').onclick = () => load();
+    const load = async () => {
+    grid.textContent = 'Carico l\'elenco…';
     try {
       const list = await listSiteImages();
       if (!list.length) throw new Error('vuota');
@@ -82,8 +104,10 @@ export function pickSiteImages({ multiple = false } = {}) {
         return b;
       }));
     } catch {
-      grid.textContent = 'Nessuna immagine caricata nel sito per ora.';
+      grid.textContent = 'Nessuna immagine caricata nel sito per ora: tocca «📤 Carica immagini».';
     }
+    };
+    load();
     dlg.addEventListener('close', () => {
       const ok = dlg.returnValue === 'ok';
       dlg.remove();

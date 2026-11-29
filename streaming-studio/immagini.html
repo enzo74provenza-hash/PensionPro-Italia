@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14171f">
+  <title>Immagini del sito – Studio Live</title>
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    body { overflow: auto; }
+    .page { max-width: 900px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .page h1 { font-size: 22px; margin: 4px 0; }
+    .big-link { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 64px; border-radius: 12px; background: var(--accent); color: #fff; font-size: 19px; font-weight: 700; text-decoration: none; }
+    .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--muted); }
+    .site-grid { max-height: none; }
+    .icon-btn.wide { width: auto; padding: 0 14px; white-space: nowrap; font-size: 15px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo-dot"></span>Studio Live</div>
+    <div class="status"></div>
+    <div class="top-actions"><a class="icon-btn wide" href="./" style="display:flex;align-items:center;justify-content:center;text-decoration:none">← Regia</a></div>
+  </header>
+  <main class="page">
+    <h1>🖼 Immagini del sito</h1>
+    <p class="muted">Loghi, sponsor e grafiche nella cartella <code>streaming-studio/media</code>: l'app li usa senza PC
+      (＋ Sorgenti → «Immagine del sito», «Banner sponsor», loghi delle squadre).</p>
+    <a id="upload" class="big-link" target="_blank" rel="noopener">📤 Carica nuove immagini</a>
+    <ol class="steps">
+      <li>Tocca «Carica nuove immagini»: si apre GitHub già nella cartella giusta (serve aver fatto l'accesso a GitHub).</li>
+      <li>Tocca <b>choose your files</b> e scegli le immagini dalla galleria del tablet (PNG con sfondo trasparente per i loghi).</li>
+      <li>In fondo alla pagina tocca <b>Commit changes</b>.</li>
+      <li>Torna qui, aspetta circa un minuto e tocca <b>🔄 Aggiorna</b>.</li>
+    </ol>
+    <div class="row">
+      <a id="folder" class="small-btn" target="_blank" rel="noopener">📂 Apri la cartella su GitHub</a>
+      <a id="actions" class="small-btn" target="_blank" rel="noopener">⏳ Stato della pubblicazione</a>
+      <button id="refresh" class="small-btn">🔄 Aggiorna</button>
+    </div>
+    <section class="card">
+      <div class="card-head"><h2 id="count">Immagini caricate</h2></div>
+      <div id="grid" class="site-grid">Carico l'elenco…</div>
+    </section>
+    <p class="muted small">Per eliminare un'immagine: apri la cartella su GitHub, tocca l'immagine, poi ⋯ → <b>Delete file</b> → <b>Commit changes</b>.</p>
+  </main>
+  <script type="module">
+    import { mediaLinks, listSiteImages } from './overlays/builtin.js';
+    const l = mediaLinks();
+    document.getElementById('upload').href = l.upload;
+    document.getElementById('folder').href = l.folder;
+    document.getElementById('actions').href = l.actions;
+    const grid = document.getElementById('grid');
+    async function load() {
+      grid.textContent = 'Carico l\'elenco…';
+      try {
+        const list = await listSiteImages();
+        document.getElementById('count').textContent = `Immagini caricate (${list.length})`;
+        if (!list.length) { grid.textContent = 'Nessuna immagine per ora.'; return; }
+        grid.replaceChildren(...list.map(it => {
+          const a = document.createElement('a');
+          a.className = 'site-img';
+          a.href = it.url;
+          a.target = '_blank';
+          a.innerHTML = `<img src="${it.url}" alt=""><span>${it.name.replace(/[<>&]/g, '')}</span>`;
+          return a;
+        }));
+      } catch {
+        grid.textContent = 'Elenco non disponibile: la cartella è vuota oppure la pubblicazione è in corso.';
+      }
+    }
+    document.getElementById('refresh').onclick = load;
+    load();
+  </script>
+</body>
+</html>
