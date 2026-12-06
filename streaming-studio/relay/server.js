@@ -184,10 +184,11 @@ wss.on('connection', (ws, req) => {
   ff.on('error', err => {
     lastErr = err.code === 'ENOENT' ? 'ffmpeg non installato sul server' : err.message;
   });
-  ff.on('close', code => {
-    console.log(`[relay] ffmpeg terminato (codice ${code})`);
+  ff.on('close', (code, signal) => {
+    const why = code === null ? `segnale ${signal}` : `codice ${code}`;
+    console.log(`[relay] ffmpeg terminato (${why})`);
     if (ws.readyState === ws.OPEN) {
-      ws.send(JSON.stringify({ error: lastErr || `ffmpeg terminato (codice ${code})` }));
+      ws.send(JSON.stringify({ error: lastErr || `ffmpeg terminato (${why})` }));
       ws.close(1011, 'ffmpeg terminato');
     }
   });

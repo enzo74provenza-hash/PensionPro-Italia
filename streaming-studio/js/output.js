@@ -209,7 +209,12 @@ export class RelayPublisher {
       u.searchParams.set('ab', audioBitrate);
       u.searchParams.set('fps', fps);
       u.searchParams.set('mime', mimeType);
-      if (outHeight) u.searchParams.set('h', outHeight);
+      // L'altezza viene sempre indicata: così il relay ricodifica il video in un H.264 standard
+      // invece di inoltrare quello del browser, che YouTube/Restream a volte scartano e che
+      // può far terminare ffmpeg (inoltro diretto solo per i server che non lo ricevono).
+      const srcH = stream.getVideoTracks()[0]?.getSettings?.().height || 0;
+      const h = outHeight || srcH;
+      if (h) u.searchParams.set('h', h);
       if (relayToken) u.searchParams.set('token', relayToken);
 
       let opened = false;
