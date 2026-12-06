@@ -191,6 +191,7 @@ export class VolleyPanel {
         el('button', { class: 'small-btn', onclick: () => this.openNoteDialog() }, '📝 Nota'),
         el('button', { class: 'small-btn', onclick: () => this.ctx.highlight?.(`Set ${d.current + 1} · ${d.score.home}-${d.score.away}`, { vt: this.ctx.videoTime().sec }) }, '★ Highlight'),
         el('button', { class: 'small-btn', onclick: () => this.ctx.replay?.() }, '⟲ Replay'),
+        el('button', { class: 'small-btn', onclick: () => this.openGuideVideo(), title: 'Video guida allo scouting' }, '🎬 Guida'),
         el('button', { class: 'small-btn', onclick: () => this.hide() }, '✕ Regia')),
       el('canvas', { class: 'vp-preview', width: 192, height: 108, title: 'Uscita di programma' }));
   }
@@ -350,6 +351,22 @@ export class VolleyPanel {
     });
     this.root.append(dlg);
     dlg.showModal();
+  }
+
+  openGuideVideo() {
+    const src = new URL('../video/guida-scouting.mp4', import.meta.url).href;
+    const video = el('video', { src, controls: true, playsinline: true, preload: 'metadata', class: 'vp-guide-video' });
+    const dlg = el('dialog', { class: 'vp-guide' },
+      el('form', { method: 'dialog', class: 'dlg' },
+        el('h2', {}, '🎬 Guida allo scouting'),
+        video,
+        el('div', { class: 'muted small' }, 'Circa 4 minuti, con voce: prepara le squadre, scrivi le azioni, leggi statistiche e report, metti il tabellone in diretta. Serve la connessione internet.'),
+        el('div', { class: 'dlg-actions' }, el('button', { value: 'close', class: 'small-btn primary' }, 'Chiudi'))));
+    video.addEventListener('error', () => video.replaceWith(el('p', { class: 'muted' }, 'Video non disponibile: controlla la connessione internet e riprova.')));
+    dlg.addEventListener('close', () => { video.pause(); dlg.remove(); });
+    this.root.append(dlg);
+    dlg.showModal();
+    video.play().catch(() => {});
   }
 
   renderNotes() {

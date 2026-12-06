@@ -123,3 +123,6 @@
 .team-logo.empty { display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); border: 1px dashed var(--line); background: none; }
 .lineup { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--line); border-radius: 10px; }
 .lineup-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; border-top: 4px solid #e8eaf0; padding-top: 6px; }
+
+.vp-guide { width: min(960px, 96vw); max-width: none; }
+.vp-guide .vp-guide-video { display: block; width: 100%; max-height: 70vh; border-radius: 10px; background: #000; margin: 8px 0; }
