@@ -720,6 +720,10 @@ async function stepDownRelay(backlogSecs) {
   old.stop();
   setLive('connecting');
   try {
+    // Si lascia al relay il tempo di chiudere la vecchia connessione: due invii con la stessa
+    // chiave fanno rifiutare la diretta da YouTube/Restream.
+    await new Promise(r => setTimeout(r, 4000));
+    if (publisher !== pub) return;
     await pub.start(getOutStream(), {
       videoBitrate: lower.bitrate, audioBitrate: Number(s.audioBitrate), fps: Number(s.fps),
       outHeight: lower.height < canvasH ? lower.height : 0,

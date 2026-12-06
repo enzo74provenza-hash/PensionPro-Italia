@@ -1,5 +1,5 @@
 // Service worker: rende l'app installabile e utilizzabile anche offline.
-const CACHE = 'studio-live-v16';
+const CACHE = 'studio-live-v17';
 const ASSETS = [
   './', 'index.html', 'immagini.html', 'css/style.css', 'manifest.webmanifest',
   'js/app.js', 'js/audio.js', 'js/network.js', 'js/layout.js', 'js/compositor.js', 'js/editor.js', 'js/media.js', 'js/output.js', 'js/sources.js',
