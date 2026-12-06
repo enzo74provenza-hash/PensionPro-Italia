@@ -173,6 +173,9 @@ const clamp = (v, min, max, def) => {
 };
 
 function validTarget(target) {
+  // Caratteri che non compaiono mai in un indirizzo RTMP/chiave stream: con ffmpeg 4.4 alcuni
+  // lo mandano in crash (SIGSEGV) invece di dare un errore.
+  if (/["'#`<>\\{}|^\s]/.test(target) || target.length > 600) return false;
   try {
     const u = new URL(target);
     if (u.protocol === 'rtmp:' || u.protocol === 'rtmps:') return true;

@@ -201,6 +201,11 @@ export class RelayPublisher {
       if (!mimeType) return reject(new Error('Questo browser non supporta MediaRecorder.'));
       // Spazi o a capo incollati per sbaglio nella chiave rompono l'URL RTMP (ffmpeg li legge come parametri librtmp).
       const key = String(streamKey || '').replace(/\s+/g, '');
+      // Una chiave stream è una sola parola (lettere, numeri, _ - . ? = &): se contiene altro
+      // è stato incollato il testo sbagliato, e ffmpeg andrebbe in crash sul server.
+      if (key && (!/^[A-Za-z0-9_\-.?=&]+$/.test(key) || key.length > 200)) {
+        return reject(new Error('La chiave stream non è valida: nelle impostazioni (Diretta → Chiave stream) incolla solo la chiave copiata dal servizio (es. Restream → Chiave di streaming), senza altro testo.'));
+      }
       const base = String(rtmpUrl).trim().replace(/\/+$/, '');
       const target = key ? `${base}/${key}` : base;
       const u = new URL(relayUrl);
