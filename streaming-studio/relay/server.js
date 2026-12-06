@@ -20,13 +20,13 @@ import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createRestreamHandler, restreamEnabled } from './restream.js';
 import { handleFetch, handleOverlaySocket, findBrowser } from './overlay.js';
 
-const RELAY_VERSION = 4;
+const RELAY_VERSION = 5;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, '..');
@@ -36,6 +36,24 @@ const tls = process.env.TLS_CERT && process.env.TLS_KEY;
 const PORT = Number(process.env.PORT) || (tls ? 8443 : 8080);
 const HOST = process.env.HOST || '0.0.0.0';
 const VIDEO_MODE = ['copy', 'auto'].includes(process.env.VIDEO_MODE) ? process.env.VIDEO_MODE : 'encode';
+
+// Ultime righe di registro (relay + ffmpeg), consultabili dal browser con /log?token=…
+// così si può capire un problema anche senza accedere al server.
+const LOG_MAX = 400;
+const logLines = [];
+function log(line, err = false) {
+  (err ? process.stderr : process.stdout).write(line.endsWith('\n') ? line : line + '\n');
+  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  for (const l of line.split('\n')) if (l.trim()) logLines.push(`${ts}  ${l}`);
+  if (logLines.length > LOG_MAX) logLines.splice(0, logLines.length - LOG_MAX);
+}
+const FFMPEG_VERSION = (() => {
+  try { return (spawnSync(FFMPEG, ['-version'], { encoding: 'utf8' }).stdout || '').split('\n')[0] || 'ffmpeg non trovato'; }
+  catch { return 'ffmpeg non trovato'; }
+})();
+// Aggiornamento del relay dal browser (/aggiorna?token=…): possibile solo se l'installazione
+// cloud ha predisposto il comando di servizio con i permessi necessari.
+const SELF_UPDATE = process.env.RELAY_CLOUD === '1' && fs.existsSync('/etc/sudoers.d/studio-live');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -87,14 +105,43 @@ function health(req, res) {
     restream: restreamEnabled(here),
     videoMode: VIDEO_MODE,
     cloud: process.env.RELAY_CLOUD === '1',
+    ffmpeg: FFMPEG_VERSION.replace(/ Copyright.*/, ''),
+    selfUpdate: SELF_UPDATE,
   };
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
   res.end(JSON.stringify(body));
   return true;
 }
 
+function maintenance(req, res) {
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname !== '/log' && url.pathname !== '/aggiorna') return false;
+  const head = { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' };
+  if (!TOKEN || url.searchParams.get('token') !== TOKEN) {
+    res.writeHead(401, head).end('Token mancante o errato: aggiungi ?token=LA-TUA-PASSWORD all\'indirizzo.');
+    return true;
+  }
+  if (url.pathname === '/log') {
+    const intro = [`Studio Live relay v${RELAY_VERSION} — modalità video: ${VIDEO_MODE}`, FFMPEG_VERSION, `Avviato: ${STARTED}`, ''];
+    res.writeHead(200, head).end([...intro, ...(logLines.length ? logLines : ['(nessun evento registrato)'])].join('\n') + '\n');
+    return true;
+  }
+  if (!SELF_UPDATE) {
+    res.writeHead(501, head).end('Aggiornamento dal browser non disponibile su questo server: usa «sudo studio-live aggiorna».');
+    return true;
+  }
+  const p = spawn('sudo', ['-n', '/usr/local/bin/studio-live', 'aggiorna-sfondo'], { detached: true, stdio: 'ignore' });
+  p.on('error', () => {});
+  p.unref();
+  log('[relay] aggiornamento richiesto dal browser');
+  res.writeHead(202, head).end('Aggiornamento avviato. Il relay si riavvia da solo tra 1–3 minuti: poi controlla /health (version).\n');
+  return true;
+}
+const STARTED = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+
 async function handleHttp(req, res) {
   if (health(req, res)) return;
+  if (maintenance(req, res)) return;
   if (speedtest(req, res)) return;
   if (await restream(req, res)) return;
   if (await handleFetch(req, res, { relayToken: TOKEN })) return;
@@ -138,12 +185,14 @@ function redact(target) {
 wss.on('connection', (ws, req) => {
   const q = new URL(req.url, 'http://x').searchParams;
   if (TOKEN && q.get('token') !== TOKEN) {
+    log('[relay] connessione rifiutata: token errato');
     ws.close(4001, 'Token del relay non valido');
     return;
   }
   // Toglie spazi/a capo incollati con la chiave: ffmpeg li scambierebbe per parametri librtmp.
   const target = (q.get('target') || '').replace(/\s+/g, '');
   if (!validTarget(target)) {
+    log('[relay] connessione rifiutata: destinazione RTMP non valida');
     ws.close(4002, 'Destinazione RTMP non valida');
     return;
   }
@@ -176,17 +225,18 @@ wss.on('connection', (ws, req) => {
     '-f', 'flv', out,
   ];
 
-  console.log(`[relay] nuova diretta -> ${redact(target)} (${copy ? 'video inoltrato senza ricodifica' : `${vb} kbps, ${fps} fps${outH ? `, ${outH}p` : ''}`})`);
+  log(`[relay] nuova diretta -> ${redact(target)} (${copy ? 'video inoltrato senza ricodifica' : `${vb} kbps, ${fps} fps${outH ? `, ${outH}p` : ''}`}; dal tablet: ${mime || '?'})`);
   const ff = spawn(FFMPEG, args, { stdio: ['pipe', 'ignore', 'pipe'] });
   let lastErr = '';
-  ff.stderr.on('data', d => { lastErr = d.toString().trim().split('\n').pop(); process.stderr.write(`[ffmpeg] ${d}`); });
+  ff.stderr.on('data', d => { lastErr = d.toString().trim().split('\n').pop(); log(`[ffmpeg] ${d}`, true); });
   ff.stdin.on('error', () => { /* ffmpeg terminato */ });
   ff.on('error', err => {
     lastErr = err.code === 'ENOENT' ? 'ffmpeg non installato sul server' : err.message;
+    log(`[relay] errore avvio ffmpeg: ${lastErr}`, true);
   });
   ff.on('close', (code, signal) => {
     const why = code === null ? `segnale ${signal}` : `codice ${code}`;
-    console.log(`[relay] ffmpeg terminato (${why})`);
+    log(`[relay] ffmpeg terminato (${why})`);
     if (ws.readyState === ws.OPEN) {
       ws.send(JSON.stringify({ error: lastErr || `ffmpeg terminato (${why})` }));
       ws.close(1011, 'ffmpeg terminato');
@@ -200,7 +250,7 @@ wss.on('connection', (ws, req) => {
     if (ff.stdin.writable) ff.stdin.write(data);
   });
   ws.on('close', () => {
-    console.log('[relay] tablet disconnesso');
+    log('[relay] tablet disconnesso');
     ff.stdin.end();
     setTimeout(() => ff.kill('SIGINT'), 3000);
   });
