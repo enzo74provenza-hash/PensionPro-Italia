@@ -146,10 +146,21 @@ case "${1:-info}" in
   log) exec journalctl -u studio-live-relay -u caddy -f -n 50 ;;
   riavvia) systemctl restart studio-live-relay caddy && echo "Relay riavviato." ;;
   aggiorna) curl -fsSL https://raw.githubusercontent.com/enzo74provenza-hash/PensionPro-Italia/main/streaming-studio/relay/cloud/installa-server.sh | bash ;;
+  # Usato da https://…/aggiorna?token=…: gira fuori dal servizio, che durante l'aggiornamento si riavvia.
+  aggiorna-sfondo) exec systemd-run --unit="studio-live-aggiorna-$(date +%s)" --collect \
+    bash -c 'curl -fsSL https://raw.githubusercontent.com/enzo74provenza-hash/PensionPro-Italia/main/streaming-studio/relay/cloud/installa-server.sh | bash' ;;
   *) cat "$DATA/info.txt" ;;
 esac
 CMD
 chmod 755 /usr/local/bin/studio-live
+# Permette al relay di avviare solo l'aggiornamento (pulsante/indirizzo /aggiorna, protetto dal token).
+printf 'studiolive ALL=(root) NOPASSWD: /usr/local/bin/studio-live aggiorna-sfondo\n' > /etc/sudoers.d/studio-live.tmp
+if visudo -cf /etc/sudoers.d/studio-live.tmp >/dev/null; then
+  chmod 440 /etc/sudoers.d/studio-live.tmp && mv /etc/sudoers.d/studio-live.tmp /etc/sudoers.d/studio-live
+else
+  rm -f /etc/sudoers.d/studio-live.tmp
+fi
+systemctl restart $SVC
 
 RELAY_URL="wss://$DOMINIO/relay"
 LINK="${APP_URL}#relay=$(node -p 'encodeURIComponent(process.argv[1])' "$RELAY_URL")&token=$(node -p 'encodeURIComponent(process.argv[1])' "$TOKEN")"
@@ -176,6 +187,8 @@ cat > "$DATA/info.txt" <<INFO
   $LINK
 
   Comandi: sudo studio-live info | log | aggiorna | riavvia
+  Dal browser:  https://$DOMINIO/log?token=…       (ultimi eventi)
+                https://$DOMINIO/aggiorna?token=…  (aggiorna il relay)
 INFO
 chmod 640 "$DATA/info.txt"; chown root:studiolive "$DATA/info.txt"
 
