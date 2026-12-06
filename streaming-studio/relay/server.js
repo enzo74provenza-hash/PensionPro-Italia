@@ -141,7 +141,8 @@ wss.on('connection', (ws, req) => {
     ws.close(4001, 'Token del relay non valido');
     return;
   }
-  const target = q.get('target') || '';
+  // Toglie spazi/a capo incollati con la chiave: ffmpeg li scambierebbe per parametri librtmp.
+  const target = (q.get('target') || '').replace(/\s+/g, '');
   if (!validTarget(target)) {
     ws.close(4002, 'Destinazione RTMP non valida');
     return;

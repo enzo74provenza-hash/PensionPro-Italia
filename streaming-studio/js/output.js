@@ -199,7 +199,10 @@ export class RelayPublisher {
       if (!rtmpUrl) return reject(new Error('Imposta il server RTMP nelle impostazioni.'));
       const mimeType = pickMime(true);
       if (!mimeType) return reject(new Error('Questo browser non supporta MediaRecorder.'));
-      const target = streamKey ? `${rtmpUrl.replace(/\/+$/, '')}/${streamKey}` : rtmpUrl;
+      // Spazi o a capo incollati per sbaglio nella chiave rompono l'URL RTMP (ffmpeg li legge come parametri librtmp).
+      const key = String(streamKey || '').replace(/\s+/g, '');
+      const base = String(rtmpUrl).trim().replace(/\/+$/, '');
+      const target = key ? `${base}/${key}` : base;
       const u = new URL(relayUrl);
       u.searchParams.set('target', target);
       u.searchParams.set('vb', videoBitrate);
