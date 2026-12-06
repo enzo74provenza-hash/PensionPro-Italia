@@ -1,5 +1,5 @@
 // Service worker: rende l'app installabile e utilizzabile anche offline.
-const CACHE = 'studio-live-v18';
+const CACHE = 'studio-live-v19';
 const ASSETS = [
   './', 'index.html', 'immagini.html', 'css/style.css', 'manifest.webmanifest',
   'js/app.js', 'js/audio.js', 'js/network.js', 'js/layout.js', 'js/compositor.js', 'js/editor.js', 'js/media.js', 'js/output.js', 'js/sources.js',
@@ -24,6 +24,8 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  // I video (richieste a pezzi, «Range») vanno direttamente in rete, senza cache.
+  if (req.headers.has('range') || /\.mp4$/i.test(new URL(req.url).pathname)) return;
   e.respondWith(
     fetch(req)
       .then(res => {
