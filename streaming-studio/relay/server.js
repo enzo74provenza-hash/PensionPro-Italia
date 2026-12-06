@@ -53,7 +53,11 @@ const FFMPEG_VERSION = (() => {
 })();
 // Aggiornamento del relay dal browser (/aggiorna?token=…): possibile solo se l'installazione
 // cloud ha predisposto il comando di servizio con i permessi necessari.
-const SELF_UPDATE = process.env.RELAY_CLOUD === '1' && fs.existsSync('/etc/sudoers.d/studio-live');
+// (/etc/sudoers.d non è leggibile dall'utente del relay: si chiede direttamente a sudo.)
+const SELF_UPDATE = process.env.RELAY_CLOUD === '1' && (() => {
+  try { return spawnSync('sudo', ['-n', '-l', '/usr/local/bin/studio-live', 'aggiorna-sfondo'], { stdio: 'ignore' }).status === 0; }
+  catch { return false; }
+})();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
