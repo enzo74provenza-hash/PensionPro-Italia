@@ -105,6 +105,7 @@ const sceneOf = itemId => state.scenes.find(s => s.items.some(i => i.id === item
 const programCanvas = $('#program');
 const runtimes = new Map();
 // itemId -> File (video locali), salvati anche sul tablet (IndexedDB).
+const BOOT_GUARD = 'studioLive.bootGuard';
 const files = new PersistentFiles((err, file) => toast(`Non riesco a salvare «${file?.name || 'video'}» sul tablet (${err?.name || 'errore'}): funziona ora, ma dopo la riapertura dell'app andrà riselezionato.`, 'error'));
 const audio = new AudioEngine();
 const compositor = new Compositor(programCanvas, runtimes);
@@ -207,6 +208,7 @@ function setActiveScene(id) {
   const type = $('#transitionType').value;
   const duration = Number($('#transitionDur').value);
   compositor.setScene(scene, { type, duration });
+  for (const it of scene.items) if (it.visible) ensureRuntime(it);
   for (const s of state.scenes) {
     for (const it of s.items) audio.setActive(it.id, s.id === id, type === 'cut' ? 0.01 : duration / 1000);
   }
@@ -270,7 +272,7 @@ function pickFile(accept) {
 // lo copiamo subito in memoria e da lì in poi usiamo sempre la copia.
 async function copyLocalFile(file) {
   const mb = file.size / 1048576;
-  if (mb > 400 && !confirm(`Il video «${file.name}» è molto grande (${Math.round(mb)} MB) e potrebbe rallentare il tablet. Usarlo lo stesso?`)) return null;
+  if (mb > 150 && !confirm(`Il video «${file.name}» è molto grande (${Math.round(mb)} MB) e potrebbe rallentare il tablet. Usarlo lo stesso?`)) return null;
   if (mb > 20) toast(`Carico «${file.name}» (${Math.round(mb)} MB)…`);
   try {
     const buf = await file.arrayBuffer();
@@ -412,7 +414,7 @@ function renderSources() {
       el('span', { class: 'name' }, it.name, rt?.error ? el('div', { class: 'err' }, rt.error) : rt?.loading ? el('div', { class: 'muted small' }, 'avvio…') : null),
       el('button', {
         class: it.visible ? 'on' : '', title: 'Visibile',
-        onclick: e => { e.stopPropagation(); it.visible = !it.visible; renderSources(); save(); },
+        onclick: e => { e.stopPropagation(); it.visible = !it.visible; if (it.visible) ensureRuntime(it); renderSources(); save(); },
       }, it.visible ? '👁' : '◌'),
       el('button', {
         class: it.locked ? 'on' : '', title: 'Blocca',
@@ -1321,12 +1323,32 @@ function init() {
   layoutPreview();
   checkEnvironment();
 
-  for (const scene of state.scenes) for (const it of scene.items) ensureRuntime(it);
+  // Protezione: se l'ultima apertura non è arrivata a 10 secondi (app chiusa o
+  // bloccata), questa volta i video locali non vengono caricati. Anche con ?sicuro.
+  let safeMode = /[?&]sicuro\b/.test(location.search);
+  try {
+    if (localStorage.getItem(BOOT_GUARD)) safeMode = true;
+    localStorage.setItem(BOOT_GUARD, String(Date.now()));
+    const clearGuard = () => { try { localStorage.removeItem(BOOT_GUARD); } catch {} };
+    setTimeout(clearGuard, 10000);
+    addEventListener('pagehide', clearGuard); // chiusura normale: nessun avvio sicuro
+
+  } catch { /* storage non disponibile */ }
+  for (const scene of state.scenes) for (const it of scene.items) {
+    if (it.type === 'video' && safeMode) {
+      runtimes.set(it.id, { error: 'Video non caricato (avvio sicuro): tocca «Cambia video…»', release() {} });
+      continue;
+    }
+    // Solo i video visibili della scena attiva partono subito: gli altri al cambio scena.
+    if (it.type === 'video' && !(it.visible && scene.id === state.activeSceneId)) continue;
+    ensureRuntime(it);
+  }
+  if (safeMode) toast('Avvio sicuro: l\'ultima apertura non è riuscita, quindi i video locali non sono stati caricati. Riselezionali con «Cambia video…».', 'error');
   // I video con audio non partono da soli all'apertura: ripartono al primo tocco.
   const resumeVideos = () => {
-    for (const scene of state.scenes) for (const it of scene.items) {
-      const el = it.type === 'video' && runtimes.get(it.id)?.el;
-      if (el?.paused) el.play().catch(() => {});
+    for (const it of activeScene().items) {
+      const el = it.type === 'video' && it.visible && runtimes.get(it.id)?.el;
+      if (el?.paused && !el.ended) el.play().catch(() => {});
     }
   };
   addEventListener('pointerdown', resumeVideos, { once: true, capture: true });
