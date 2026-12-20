@@ -161,8 +161,8 @@ export const TYPES = {
     available: () => true,
     defaults: () => ({ fileName: '', loop: true, fit: 'contain' }),
     async create(item, { audio, files }) {
-      const file = files.get(item.id);
-      if (!file) throw new Error('Riseleziona il file video');
+      const file = files.load ? await files.load(item.id) : files.get(item.id);
+      if (!file) throw new Error('Riseleziona il file video (Proprietà → Cambia video…)');
       const url = URL.createObjectURL(file);
       const el = makeVideoEl({ muted: false, loop: item.settings.loop });
       el.src = url;
