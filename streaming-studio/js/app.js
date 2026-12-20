@@ -10,6 +10,7 @@ import { initRemote } from '../remote/host.js';
 import { diagnoseRelay } from '../remote/relaycheck.js';
 import { measureUpload, chooseProfile, lowerProfile, PROFILES, fmtMbps } from './network.js';
 import { initLayout } from './layout.js';
+import { PersistentFiles } from './filestore.js';
 import { looksLikeImage } from '../remote/external.js';
 import { registerBuiltinOverlays, pickSiteImages } from '../overlays/builtin.js';
 
@@ -103,7 +104,8 @@ const sceneOf = itemId => state.scenes.find(s => s.items.some(i => i.id === item
 
 const programCanvas = $('#program');
 const runtimes = new Map();
-const files = new Map(); // itemId -> File (per i video locali)
+// itemId -> File (video locali), salvati anche sul tablet (IndexedDB).
+const files = new PersistentFiles((err, file) => toast(`Non riesco a salvare «${file?.name || 'video'}» sul tablet (spazio pieno?): dopo la riapertura dell'app andrà riselezionato.`, 'error'));
 const audio = new AudioEngine();
 const compositor = new Compositor(programCanvas, runtimes);
 const recorder = new Recorder();
@@ -1301,6 +1303,15 @@ function init() {
   checkEnvironment();
 
   for (const scene of state.scenes) for (const it of scene.items) ensureRuntime(it);
+  // I video con audio non partono da soli all'apertura: ripartono al primo tocco.
+  const resumeVideos = () => {
+    for (const scene of state.scenes) for (const it of scene.items) {
+      const el = it.type === 'video' && runtimes.get(it.id)?.el;
+      if (el?.paused) el.play().catch(() => {});
+    }
+  };
+  addEventListener('pointerdown', resumeVideos, { once: true, capture: true });
+  files.prune(state.scenes.flatMap(s => s.items.filter(i => i.type === 'video').map(i => i.id)));
 
   const uiLoop = () => { editor.draw(); updateMeters(); requestAnimationFrame(uiLoop); };
   uiLoop();
