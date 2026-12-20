@@ -105,7 +105,7 @@ const sceneOf = itemId => state.scenes.find(s => s.items.some(i => i.id === item
 const programCanvas = $('#program');
 const runtimes = new Map();
 // itemId -> File (video locali), salvati anche sul tablet (IndexedDB).
-const files = new PersistentFiles((err, file) => toast(`Non riesco a salvare «${file?.name || 'video'}» sul tablet (spazio pieno?): dopo la riapertura dell'app andrà riselezionato.`, 'error'));
+const files = new PersistentFiles((err, file) => toast(`Non riesco a salvare «${file?.name || 'video'}» sul tablet (${err?.name || 'errore'}): funziona ora, ma dopo la riapertura dell'app andrà riselezionato.`, 'error'));
 const audio = new AudioEngine();
 const compositor = new Compositor(programCanvas, runtimes);
 const recorder = new Recorder();
@@ -266,6 +266,21 @@ function pickFile(accept) {
   });
 }
 
+// Su Android il file scelto dalla galleria resta leggibile solo per poco:
+// lo copiamo subito in memoria e da lì in poi usiamo sempre la copia.
+async function copyLocalFile(file) {
+  const mb = file.size / 1048576;
+  if (mb > 400 && !confirm(`Il video «${file.name}» è molto grande (${Math.round(mb)} MB) e potrebbe rallentare il tablet. Usarlo lo stesso?`)) return null;
+  if (mb > 20) toast(`Carico «${file.name}» (${Math.round(mb)} MB)…`);
+  try {
+    const buf = await file.arrayBuffer();
+    return new File([buf], file.name, { type: file.type || 'video/mp4', lastModified: file.lastModified });
+  } catch (err) {
+    toast(`Non riesco a leggere «${file.name}» (${err?.name || err}). Prova a copiarlo prima nella cartella Download del tablet e sceglierlo da lì.`, 'error');
+    return null;
+  }
+}
+
 async function addSource(type) {
   const def = TYPES[type];
   const [W, H] = dims();
@@ -281,8 +296,10 @@ async function addSource(type) {
       const src = await shrinkImage(await fileToDataURL(file));
       item = makeItem(type, file.name.replace(/\.\w+$/, '') || name, { x: 0, y: 0, w: W, h: H }, { src });
     } else {
+      const copy = await copyLocalFile(file);
+      if (!copy) return;
       item = makeItem(type, file.name.replace(/\.\w+$/, '') || name, { x: 0, y: 0, w: W, h: H }, { fileName: file.name });
-      files.set(item.id, file);
+      files.set(item.id, copy);
     }
   } else if (type === 'text') {
     item = makeItem(type, name, { x: Math.round(W * 0.05), y: Math.round(H * 0.8) }, { size: Math.round(H / 14), bgOn: true, bg: '#c0262d' });
@@ -506,7 +523,7 @@ async function renderProps() {
         const file = await pickFile(type.file);
         if (!file) return;
         if (it.type === 'image') it.settings.src = await shrinkImage(await fileToDataURL(file));
-        else { files.set(it.id, file); it.settings.fileName = file.name; }
+        else { const copy = await copyLocalFile(file); if (!copy) return; files.set(it.id, copy); it.settings.fileName = file.name; }
         save();
         await ensureRuntime(it, { force: true, fresh: true });
       } }, f.label));

@@ -171,7 +171,9 @@ export const TYPES = {
       el.src = url;
       const rt = { el, release: () => { audio.remove(item.id); el.pause(); el.removeAttribute('src'); el.load(); URL.revokeObjectURL(url); } };
       rt.audioChannel = audio.addElement(item.id, item.name, el, item.audio);
-      await el.play().catch(() => {});
+      el.addEventListener('error', () => { rt.error = 'Il video non si legge: riselezionalo (Proprietà → Cambia video…)'; rt.onerror?.(); }, { once: true });
+      // Senza attendere all'infinito: se il browser non lo avvia da solo, parte al primo tocco.
+      await Promise.race([el.play().catch(() => {}), new Promise(r => setTimeout(r, 2500))]);
       return rt;
     },
     size: rt => [rt.el.videoWidth, rt.el.videoHeight],
