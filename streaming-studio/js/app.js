@@ -449,7 +449,9 @@ async function renderProps() {
     const apply = (val) => {
       s[f.key] = val;
       save();
-      if (f.restart) ensureRuntime(it, { force: true });
+      const rtNow = runtimes.get(it.id);
+      if (f.live && rtNow?.el) f.live(rtNow, val);
+      else if (f.restart || f.live) ensureRuntime(it, { force: true });
     };
     if (f.type === 'checkbox') {
       nodes.push(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: !!s[f.key], onchange: e => apply(e.target.checked) }), f.label));

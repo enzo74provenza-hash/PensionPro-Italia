@@ -161,10 +161,13 @@ export const TYPES = {
     available: () => true,
     defaults: () => ({ fileName: '', loop: true, fit: 'contain' }),
     async create(item, { audio, files }) {
-      const file = files.load ? await files.load(item.id) : files.get(item.id);
+      // Senza attese se il file è già in memoria: alcuni tablet (Safari) bloccano
+      // la riproduzione se tra il tocco e play() passa troppo tempo.
+      const file = files.get(item.id) || (files.load && await files.load(item.id));
       if (!file) throw new Error('Riseleziona il file video (Proprietà → Cambia video…)');
       const url = URL.createObjectURL(file);
       const el = makeVideoEl({ muted: false, loop: item.settings.loop });
+      el.preload = 'auto';
       el.src = url;
       const rt = { el, release: () => { audio.remove(item.id); el.pause(); el.removeAttribute('src'); el.load(); URL.revokeObjectURL(url); } };
       rt.audioChannel = audio.addElement(item.id, item.name, el, item.audio);
@@ -273,7 +276,7 @@ export function typeFields(type) {
       { type: 'file', label: 'Cambia immagine…' },
     ];
     case 'video': return [
-      { key: 'loop', label: 'Ripeti in loop', type: 'checkbox', restart: true },
+      { key: 'loop', label: 'Ripeti in loop', type: 'checkbox', live: (rt, v) => { const ended = rt.el.ended; rt.el.loop = !!v; if (v && ended) rt.el.play().catch(() => {}); } },
       { key: 'fit', label: 'Adattamento', type: 'select', options: fitOptions },
       { type: 'file', label: 'Cambia video…' },
       { type: 'playback' },
